@@ -12,6 +12,15 @@
 
 ## Unreleased
 
+## v0.1.0-passport-wn - 2026-12-07
+
+- First release of Feeding Assistant. Press Center once to save a feed, then add its type or amount later. The device keeps up to 1,024 entries locally and provides daily history, a seven-day trend, and hourly distribution.
+- Home shows today's feed count, the next reminder countdown, and the last feed. The default one-minute duplicate protection shows when another feed can be logged and plays a short, low tone when it blocks a press. Settings controls duplicate protection and the record sounds.
+- Reminders can ring with the display off while the device is powered and the clock is set. Acknowledge a ringing reminder with Center. Choose a light yellow or dark theme in Settings.
+- Set a birth date to calculate age automatically. Feeding references distinguish general guidance from verified plans. Preparation water temperature appears when an applicable formula plan has been verified.
+- Sync the clock from a phone. Export or import feeding records through a temporary password-protected hotspot, undo the latest entry, or clear records in Settings after confirmation.
+- Use the verified merged firmware at `0x0` for a first installation. On a device already running Feeding Assistant with the same partition layout, update the app at `0x10000` to keep records and settings.
+
 ## v0.2.0-passport-td - 2026-12-07
 
 - Added Clear Records in Settings. The confirmation screen shows the entry count and starts on Cancel.
