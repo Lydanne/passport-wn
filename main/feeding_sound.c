@@ -1,6 +1,7 @@
 #include "feeding_sound.h"
 
 #include <stdatomic.h>
+#include <string.h>
 
 #include "bsp_audio.h"
 #include "esp_log.h"
@@ -16,7 +17,8 @@ enum {
     REPEAT_FRAMES = 120 * FRAMES,
     PLAY_FRAMES = 4 * REPEAT_FRAMES,
     SAVE_FRAMES = 7 * FRAMES,
-    BLOCKED_FRAMES = 4 * FRAMES,
+    BLOCKED_FADE_IN = SAMPLE_RATE * 5 / 1000,
+    BLOCKED_FADE_OUT = SAMPLE_RATE * 20 / 1000,
     RECORD_VOLUME = 45,
     EDGE_FRAMES = 96,
 };
@@ -38,20 +40,64 @@ static atomic_uint s_token;
 static atomic_bool s_failed;
 static const char *const TAG = "feeding_sound";
 
-static esp_err_t play(sound_request_t request)
+// One period of a 1 kHz sine wave at 16 kHz.
+static const int16_t wave[] = {
+    0, 6123, 11314, 14782, 16000, 14782, 11314, 6123,
+    0, -6123, -11314, -14782, -16000, -14782, -11314, -6123,
+};
+enum { WAVE_SAMPLES = sizeof(wave) / sizeof(wave[0]) };
+
+static esp_err_t play_blocked(unsigned token)
 {
-    // One period of a 1 kHz sine wave at 16 kHz. Stream PCM in BSP DMA-sized blocks.
-    static const int16_t wave[] = {
-        0, 6123, 11314, 14782, 16000, 14782, 11314, 6123,
-        0, -6123, -11314, -14782, -16000, -14782, -11314, -6123,
+    // Match the descending two-note cue in passport-td v0.5.1.
+    static const struct {
+        int period, chunks;
+    } notes[] = {
+        {20, 2},
+        {30, 3},
     };
     int16_t pcm[FRAMES];
+    for (unsigned note = 0; note < sizeof(notes) / sizeof(notes[0]); ++note) {
+        int period = notes[note].period;
+        int tone_frames = notes[note].chunks * FRAMES;
+        // Leave one block of silence after each note.
+        for (int base = 0; base <= tone_frames; base += FRAMES) {
+            if (token != atomic_load(&s_token)) {
+                return ESP_OK;
+            }
+            if (base == tone_frames) {
+                memset(pcm, 0, sizeof(pcm));
+            } else {
+                for (int i = 0; i < FRAMES; ++i) {
+                    int frame = base + i;
+                    int phase = (frame % period) * WAVE_SAMPLES;
+                    int index = phase / period;
+                    int level = wave[index];
+                    level += (wave[(index + 1) % WAVE_SAMPLES] - level) * (phase % period) / period;
+                    int remaining = tone_frames - 1 - frame;
+                    if (frame < BLOCKED_FADE_IN) {
+                        level = level * frame / BLOCKED_FADE_IN;
+                    } else if (remaining < BLOCKED_FADE_OUT) {
+                        level = level * remaining / BLOCKED_FADE_OUT;
+                    }
+                    pcm[i] = level;
+                }
+            }
+            esp_err_t error = bsp_audio_write(pcm, sizeof(pcm));
+            if (error != ESP_OK) {
+                return error;
+            }
+        }
+    }
+    return ESP_OK;
+}
+
+static esp_err_t play(sound_request_t request)
+{
+    int16_t pcm[FRAMES];
     bool reminder = request.kind == SOUND_REMINDER;
-    bool blocked = request.kind == SOUND_BLOCKED;
-    int tone_frames = reminder ? TONE_FRAMES : blocked ? BLOCKED_FRAMES : SAVE_FRAMES;
+    int tone_frames = reminder ? TONE_FRAMES : SAVE_FRAMES;
     int duration = reminder ? PLAY_FRAMES : tone_frames;
-    // Repeat each wave sample for the lower, 500 Hz rejection cue.
-    unsigned wave_shift = blocked ? 1 : 0;
     for (int base = 0; base < duration && request.token == atomic_load(&s_token); base += FRAMES) {
         for (int i = 0; i < FRAMES; ++i) {
             int position = (base + i) % REPEAT_FRAMES;
@@ -61,7 +107,7 @@ static esp_err_t play(sound_request_t request)
             }
             int frame = position % TONE_SPACING;
             int edge = frame < tone_frames / 2 ? frame : tone_frames - 1 - frame;
-            int level = wave[(frame >> wave_shift) % 16];
+            int level = wave[frame % WAVE_SAMPLES];
             pcm[i] = edge < EDGE_FRAMES ? level * edge / EDGE_FRAMES : level;
         }
         esp_err_t error = bsp_audio_write(pcm, sizeof(pcm));
@@ -69,8 +115,6 @@ static esp_err_t play(sound_request_t request)
             return error;
         }
     }
-    // Drain the six DMA blocks before suspending, including after acknowledgement.
-    vTaskDelay(pdMS_TO_TICKS(100));
     return ESP_OK;
 }
 
@@ -97,13 +141,16 @@ static void sound_task(void *context)
             error = bsp_audio_set_format(SAMPLE_RATE, 16, 1);
         }
         if (error == ESP_OK) {
-            error = play(request);
+            error = request.kind == SOUND_BLOCKED ? play_blocked(request.token) : play(request);
         }
         if (error != ESP_OK) {
             if (request.kind == SOUND_REMINDER && request.token == atomic_load(&s_token)) {
                 atomic_store(&s_failed, true);
             }
             ESP_LOGW(TAG, "%s audio: %s", names[request.kind], esp_err_to_name(error));
+        } else {
+            // Drain the six DMA blocks before suspending, including after acknowledgement.
+            vTaskDelay(pdMS_TO_TICKS(100));
         }
         error = bsp_audio_sleep();
         if (error != ESP_OK) {

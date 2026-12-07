@@ -3,15 +3,16 @@
 #include <stdlib.h>
 #include <string.h>
 
-_Static_assert(sizeof(feeding_record_t) == 16, "NVS record layout");
+_Static_assert(sizeof(feeding_record_t) == 20 && offsetof(feeding_record_t, edited_at) == 16,
+               "NVS record layout");
 _Static_assert(sizeof(feeding_plan_t) == 36, "NVS plan layout");
 _Static_assert(sizeof(feeding_settings_t) == 16, "NVS settings layout");
+_Static_assert(offsetof(feeding_data_t, birth) == 240, "NVS birth settings offset");
 _Static_assert(offsetof(feeding_data_t, records) == 256, "NVS record offset");
-_Static_assert(sizeof(feeding_data_t) == 16640, "NVS snapshot layout");
+_Static_assert(sizeof(feeding_data_t) == 20736, "NVS snapshot layout");
 
-// The CDC's first-days example has no exact cutoff. Limit automation to the
-// first three civil dates and resume the first-months example at one full month.
-enum { FORMULA_FIRST_DAYS = 3 };
+// Limit CDC's first-days reminder example to the first three days.
+enum { FORMULA_FIRST_DAYS = 3, FORMULA_FIRST_WEEK = 7 };
 
 void feeding_defaults(feeding_data_t *data)
 {
@@ -20,14 +21,33 @@ void feeding_defaults(feeding_data_t *data)
     // The caregiver explicitly turns reminders on and chooses the interval.
     data->settings.interval_min = 180;
     data->settings.volume = 55;
-    data->settings.month = FEEDING_AGE_UNKNOWN;
     data->next_id = 1;
+}
+
+void feeding_apply_birth_defaults(feeding_settings_t *settings, uint16_t birth_day)
+{
+    if (!birth_day || settings->birth_defaults_set) {
+        return;
+    }
+    if (settings->pattern == FEED_PATTERN_UNKNOWN && settings->formula_type == FEED_TYPE_UNKNOWN) {
+        settings->pattern = FEED_PATTERN_FORMULA;
+    }
+    if (settings->pattern == FEED_PATTERN_FORMULA && settings->formula_type == FEED_TYPE_UNKNOWN) {
+        settings->formula_type = FEED_TYPE_POWDER;
+    }
+    settings->birth_defaults_set = 1;
 }
 
 bool feeding_record_valid(feeding_record_t record)
 {
     return movement_stamp_valid(record.stamp) && record.ml <= FEEDING_MAX_ML &&
-           record.type < FEED_TYPE_COUNT && !record.reserved;
+           record.type < FEED_TYPE_COUNT && !record.reserved &&
+           (!record.edited_at || movement_stamp_valid(record.edited_at - 1));
+}
+
+bool feeding_record_same_values(const feeding_record_t *a, const feeding_record_t *b)
+{
+    return a->stamp == b->stamp && a->type == b->type && a->ml == b->ml;
 }
 
 static bool reference_valid(const char reference[FEEDING_SOURCE_CHARS + 1])
@@ -66,7 +86,7 @@ static bool water_compatible(const feeding_plan_t *plan)
 
 bool feeding_plan_valid(const feeding_plan_t *plan)
 {
-    if (plan->status >= FEED_PLAN_STATUS_COUNT || plan->type >= FEED_PLAN_TYPE_COUNT ||
+    if (plan->status >= FEED_PLAN_STATUS_COUNT || plan->type >= FEED_TYPE_COUNT ||
         plan->from_month > plan->through_month || plan->through_month > FEEDING_MAX_AGE ||
         plan->min_ml > plan->max_ml || plan->max_ml > FEEDING_MAX_ML ||
         (!!plan->min_ml != !!plan->max_ml) || plan->water_c > 99 ||
@@ -88,13 +108,15 @@ bool feeding_validate(const feeding_data_t *data)
     if (data->version != FEEDING_VERSION || !movement_stamp_valid(data->clock_seed) ||
         !data->next_id || data->count > FEEDING_CAPACITY || data->head >= FEEDING_CAPACITY ||
         data->next_settled >= FEEDING_SETTLED_SLOTS || data->record_silent > 1 ||
-        data->record_guard_disabled > 1 || data->birth.age_automatic > 1 ||
+        data->record_guard_disabled > 1 ||
         data->birth.interval_mode >= FEED_INTERVAL_MODE_COUNT ||
-        (data->birth.birth_day && !movement_stamp_valid((data->birth.birth_day - 1u) * MOVEMENT_DAY)) ||
+        data->birth.birth_minute > MOVEMENT_DAY / 60 ||
+        (!data->birth.birth_day && data->birth.birth_minute) ||
+        !movement_stamp_valid(feeding_birth_stamp(data->birth)) ||
         !movement_stamp_valid(settings->first_at) || settings->volume > 100 ||
         settings->enabled > 1 || settings->special > 1 || settings->dark > 1 ||
         settings->interval_min < FEEDING_MIN_INTERVAL || settings->interval_min > FEEDING_MAX_INTERVAL ||
-        (settings->month > FEEDING_MAX_AGE && settings->month != FEEDING_AGE_UNKNOWN) ||
+        settings->reserved || settings->birth_defaults_set > 1 || settings->default_ml > FEEDING_MAX_ML ||
         settings->pattern >= FEED_PATTERN_COUNT ||
         (settings->formula_type != FEED_TYPE_UNKNOWN && settings->formula_type != FEED_TYPE_POWDER &&
          settings->formula_type != FEED_TYPE_LIQUID)) {
@@ -119,35 +141,40 @@ bool feeding_validate(const feeding_data_t *data)
     return true;
 }
 
-feeding_age_t feeding_birth_age(uint16_t birth_day, bool clock_valid, uint32_t now)
+uint32_t feeding_birth_stamp(feeding_birth_settings_t birth)
 {
-    feeding_age_t age = {.from_birth = true};
-    unsigned today = now / MOVEMENT_DAY;
-    if (!clock_valid || !movement_stamp_valid(now) || !birth_day || birth_day - 1u > today) {
+    if (!birth.birth_day) {
+        return 0;
+    }
+    unsigned minute = birth.birth_minute ? birth.birth_minute - 1u : 0;
+    uint64_t stamp = (uint64_t)(birth.birth_day - 1u) * MOVEMENT_DAY + minute * 60u;
+    return stamp > UINT32_MAX ? UINT32_MAX : (uint32_t)stamp;
+}
+
+feeding_age_t feeding_birth_age(feeding_birth_settings_t birth, bool clock_valid, uint32_t now)
+{
+    feeding_age_t age = {0};
+    uint32_t born_at = feeding_birth_stamp(birth);
+    if (!birth.birth_day || !clock_valid || !movement_stamp_valid(now) || now < born_at) {
         return age;
     }
-    movement_date_t birth = movement_date_decode((birth_day - 1u) * MOVEMENT_DAY);
-    movement_date_t current = movement_date_decode(today * MOVEMENT_DAY);
-    int months = (current.year - birth.year) * 12 + current.month - birth.month;
-    // Use the last day of a shorter month as the monthly anniversary.
-    movement_date_t anniversary = {current.year, current.month, 1, 0, 0, 0};
-    movement_date_adjust(&anniversary, MOVEMENT_DATE, -1);
-    if (current.day < birth.day && current.day < anniversary.day) {
+    movement_date_t born = movement_date_decode(born_at);
+    movement_date_t current = movement_date_decode(now);
+    int months = (current.year - born.year) * 12 + current.month - born.month;
+    // A shorter month uses its last day and the same birth time.
+    movement_date_t month_end = {current.year, current.month, 1, 0, 0, 0};
+    movement_date_adjust(&month_end, MOVEMENT_DATE, -1);
+    int anniversary = born.day < month_end.day ? born.day : month_end.day;
+    if (current.day < anniversary ||
+        (current.day == anniversary && now % MOVEMENT_DAY < born_at % MOVEMENT_DAY)) {
         --months;
     }
     age.months = months;
-    age.days = today - (birth_day - 1u);
+    age.days = (now - born_at) / MOVEMENT_DAY;
+    age.minutes = (now - born_at) / 60;
     age.known = true;
+    age.time_known = birth.birth_minute != 0;
     return age;
-}
-
-feeding_age_t feeding_age(const feeding_settings_t *settings, feeding_birth_settings_t birth,
-                          bool clock_valid, uint32_t now)
-{
-    if (birth.age_automatic) {
-        return feeding_birth_age(birth.birth_day, clock_valid, now);
-    }
-    return (feeding_age_t){.months = settings->month, .known = settings->month != FEEDING_AGE_UNKNOWN};
 }
 
 feeding_type_t feeding_plan_type(const feeding_settings_t *settings)
@@ -219,7 +246,7 @@ feeding_guide_t feeding_guide(const feeding_settings_t *settings, feeding_age_t 
         return FEED_GUIDE_MIXED;
     }
     if (settings->pattern == FEED_PATTERN_NURSING) {
-        if (month == 0 && (!age.from_birth || age.days < 21)) {
+        if (month == 0 && age.days < 21) {
             return FEED_GUIDE_NURSING_NEWBORN;
         }
         return month < 6 ? FEED_GUIDE_NURSING_EARLY : FEED_GUIDE_NURSING_LATER;
@@ -229,8 +256,13 @@ feeding_guide_t feeding_guide(const feeding_settings_t *settings, feeding_age_t 
             return FEED_GUIDE_BOTTLED;
         }
         if (month == 0) {
-            return age.from_birth && age.days < FORMULA_FIRST_DAYS
-                       ? FEED_GUIDE_FORMULA_NEWBORN : FEED_GUIDE_FORMULA_FIRST_MONTH;
+            static const feeding_guide_t first_days[] = {
+                FEED_GUIDE_FORMULA_FIRST_DAY, FEED_GUIDE_FORMULA_SECOND_DAY, FEED_GUIDE_FORMULA_THIRD_DAY,
+            };
+            if (age.time_known && age.days < FORMULA_FIRST_WEEK) {
+                return age.days < FORMULA_FIRST_DAYS ? first_days[age.days] : FEED_GUIDE_FORMULA_FIRST_WEEK;
+            }
+            return FEED_GUIDE_FORMULA_FIRST_MONTH;
         }
         if (month == 1) {
             return FEED_GUIDE_FORMULA_MONTH_ONE;
@@ -249,6 +281,38 @@ feeding_guide_t feeding_guide(const feeding_settings_t *settings, feeding_age_t 
     }
 }
 
+feeding_amount_range_t feeding_general_amount_per_feed(feeding_guide_t guide)
+{
+    switch (guide) {
+    // Westmead Hospital's infant formula and bottle feeding fact sheet, page 2.
+    case FEED_GUIDE_FORMULA_FIRST_DAY: return (feeding_amount_range_t){5, 10};
+    case FEED_GUIDE_FORMULA_SECOND_DAY: return (feeding_amount_range_t){10, 20};
+    case FEED_GUIDE_FORMULA_THIRD_DAY: return (feeding_amount_range_t){20, 30};
+    case FEED_GUIDE_FORMULA_FIRST_WEEK: return (feeding_amount_range_t){40, 70};
+    case FEED_GUIDE_FORMULA_MONTH_ONE: return (feeding_amount_range_t){90, 120}; // AAP around one month.
+    default: return (feeding_amount_range_t){0};
+    }
+}
+
+unsigned feeding_record_default_ml(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
+                                   const feeding_settings_t *settings, feeding_age_t age)
+{
+    if (settings->default_ml) {
+        return settings->default_ml;
+    }
+    if (feeding_plan_type(settings) < FEED_TYPE_EXPRESSED) {
+        return 0;
+    }
+    feeding_reference_t reference = feeding_reference(plans, settings, age);
+    if (reference.ambiguous) {
+        return 0;
+    }
+    if (reference.show_amount) {
+        return reference.plan->min_ml;
+    }
+    return feeding_general_amount_per_feed(feeding_guide(settings, age)).min_ml;
+}
+
 unsigned feeding_interval_minutes(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
                                   const feeding_settings_t *settings, feeding_birth_settings_t birth,
                                   bool clock_valid, uint32_t now)
@@ -256,7 +320,7 @@ unsigned feeding_interval_minutes(const feeding_plan_t plans[FEEDING_PLAN_SLOTS]
     if (birth.interval_mode == FEED_INTERVAL_MANUAL) {
         return settings->interval_min;
     }
-    feeding_age_t age = feeding_birth_age(birth.birth_day, clock_valid, now);
+    feeding_age_t age = feeding_birth_age(birth, clock_valid, now);
     if (!age.known || settings->special) {
         return 0;
     }
@@ -355,14 +419,17 @@ bool feeding_append(feeding_data_t *data, feeding_record_t record)
     return true;
 }
 
-bool feeding_update(feeding_data_t *data, unsigned index, feeding_record_t record)
+bool feeding_update(feeding_data_t *data, unsigned index, feeding_record_t record, uint32_t now)
 {
-    if (index >= data->count || !feeding_record_valid(record)) {
+    if (index >= data->count || !movement_stamp_valid(now) || !feeding_record_valid(record)) {
         return false;
     }
-    unsigned slot = record_slot(data, index);
-    record.id = data->records[slot].id;
-    data->records[slot] = record;
+    feeding_record_t *existing = &data->records[record_slot(data, index)];
+    if (!feeding_record_same_values(existing, &record)) {
+        record.id = existing->id;
+        record.edited_at = now + 1;
+        *existing = record;
+    }
     return true;
 }
 

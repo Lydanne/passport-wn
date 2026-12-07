@@ -4,15 +4,13 @@
 
 enum {
     FEED_BACKUP_HEADER = 16,
-    FEED_BACKUP_V1_ENTRY = 8,
-    FEED_BACKUP_ENTRY = 16,
+    FEED_BACKUP_ENTRY = 20,
     FEED_BACKUP_MAX = FEED_BACKUP_HEADER + FEED_BACKUP_ENTRY * FEEDING_CAPACITY,
 };
 
 typedef struct {
     unsigned additions, uncertain, retained, changed;
     uint8_t review[FEEDING_CAPACITY / 8];
-    bool legacy;
 } feeding_import_t;
 
 size_t feeding_backup_size(const feeding_data_t *data);

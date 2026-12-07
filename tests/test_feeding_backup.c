@@ -19,7 +19,9 @@ static void numbered_backups(void)
     source.next_id = (UINT64_C(1) << 40) + 99;
     assert(feeding_append(&source, (feeding_record_t){.stamp = 10}));
     assert(feeding_append(&source, (feeding_record_t){.stamp = 20, .ml = 85, .type = FEED_TYPE_POWDER}));
-    assert(feeding_append(&source, (feeding_record_t){.stamp = 20, .ml = 25, .type = FEED_TYPE_EXPRESSED}));
+    assert(feeding_append(&source, (feeding_record_t){
+        .stamp = 20, .ml = 25, .type = FEED_TYPE_MIXED, .edited_at = 61,
+    }));
     size_t size = feeding_backup_size(&source);
     uint8_t *file = malloc(size);
     assert(file && feeding_backup_write(&source, file, size));
@@ -39,13 +41,18 @@ static void numbered_backups(void)
     memcpy(file + FEED_BACKUP_HEADER + FEED_BACKUP_ENTRY + 8, file + FEED_BACKUP_HEADER + 8, 8);
     update_crc(file, size);
     assert(!feeding_backup_read(file, size, &count)); // IDs must be unique within an upload.
+    assert(feeding_backup_write(&source, file, size));
+    backup_write_u32(file + FEED_BACKUP_HEADER + 16, UINT32_MAX);
+    update_crc(file, size);
+    assert(!feeding_backup_read(file, size, &count));
 
     assert(feeding_backup_write(&source, file, size) && feeding_backup_read(file, size, &count) && count == 3);
     feeding_record_t original = feeding_backup_record(file, 0);
-    assert(original.stamp == 10 && original.id > UINT32_MAX && !original.ml);
+    assert(original.stamp == 10 && original.id > UINT32_MAX && !original.ml && !original.edited_at);
     assert(feeding_backup_record(file, 1).ml == 85 && feeding_backup_record(file, 2).ml == 25);
+    assert(feeding_backup_record(file, 2).edited_at == 61);
     assert(feeding_append(&local, original));
-    assert(feeding_update(&local, 0, (feeding_record_t){.stamp = 11, .ml = 90, .type = FEED_TYPE_POWDER}));
+    assert(feeding_update(&local, 0, (feeding_record_t){.stamp = 11, .ml = 90, .type = FEED_TYPE_POWDER}, 30));
     assert(feeding_latest(&local)->id == original.id);
 
     feeding_import_t report;
@@ -54,6 +61,7 @@ static void numbered_backups(void)
     assert(feeding_append(&local, feeding_backup_record(file, 0)));
     assert(feeding_append(&local, feeding_backup_record(file, 1)));
     assert(feeding_record_at(&local, 2)->ml == 90 && feeding_record_at(&local, 2)->stamp == 11);
+    assert(feeding_record_at(&local, 2)->edited_at == 31 && feeding_record_at(&local, 0)->edited_at == 61);
     assert(feeding_backup_write(&source, file, size) && feeding_backup_read(file, size, &count));
     assert(feeding_backup_prepare(&local, file, count, &report) && !report.additions);
     assert(report.retained == 3 && report.changed == 1);
@@ -78,33 +86,19 @@ static void numbered_backups(void)
     free(file);
 }
 
-static void legacy_backups(void)
+static void previous_versions_are_rejected(void)
 {
-    uint8_t file[FEED_BACKUP_HEADER + 3 * FEED_BACKUP_V1_ENTRY] = {'P', 'A', 'S', 'S', 'W', 'N', 1, 0};
-    backup_write_u32(file + 8, 3);
-    backup_write_u32(file + FEED_BACKUP_HEADER, 10);
-    backup_write_u32(file + FEED_BACKUP_HEADER + FEED_BACKUP_V1_ENTRY, 20);
-    backup_write_u32(file + FEED_BACKUP_HEADER + 2 * FEED_BACKUP_V1_ENTRY, 20);
+    uint8_t file[FEED_BACKUP_HEADER] = {'P', 'A', 'S', 'S', 'W', 'N', 1, 0};
     update_crc(file, sizeof(file));
-
-    feeding_data_t local;
-    feeding_defaults(&local);
     unsigned count;
-    feeding_import_t report;
-    assert(feeding_backup_read(file, sizeof(file), &count) && count == 3);
-    assert(feeding_backup_prepare(&local, file, count, &report));
-    assert(report.legacy && report.additions == 3 && !report.uncertain);
-    assert(feeding_append(&local, (feeding_record_t){.stamp = 20, .ml = 90}));
-    assert(feeding_backup_prepare(&local, file, count, &report));
-    assert(report.additions == 2 && report.uncertain == 2 && report.retained == 1 && report.changed == 1);
-    assert(feeding_import_uncertain(&report, 0) && feeding_import_uncertain(&report, 1));
-    assert(feeding_backup_record(file, 0).stamp == 10 && feeding_backup_record(file, 1).stamp == 20);
-    assert(!feeding_backup_record(file, 0).id && feeding_latest(&local)->ml == 90);
+    assert(!feeding_backup_read(file, sizeof(file), &count));
+    file[6] = 2;
+    assert(!feeding_backup_read(file, sizeof(file), &count));
 }
 
 int main(void)
 {
     numbered_backups();
-    legacy_backups();
+    previous_versions_are_rejected();
     puts("Feeding backup tests passed");
 }
