@@ -253,6 +253,87 @@ static void edit_after_clock_setup(void)
     assert(view.row_count == 1 && view.rows[0].status == FEED_ROW_EDITED);
 }
 
+static void unified_feeding_settings(void)
+{
+    int64_t at = fake_now + 1000000;
+    uint32_t born, now;
+    assert(movement_date_encode((movement_date_t){2026, 11, 12, 8, 0, 0}, &born));
+    assert(movement_date_encode((movement_date_t){2026, 12, 12, 9, 0, 0}, &now));
+    feeding_defaults(&s_data);
+    s_data.birth = (feeding_birth_settings_t){
+        .birth_day = born / MOVEMENT_DAY + 1, .birth_minute = 8 * 60 + 1,
+        .interval_mode = FEED_INTERVAL_LEGACY_PLAN,
+    };
+    s_data.settings.enabled = 1;
+    s_data.settings.pattern = FEED_PATTERN_FORMULA;
+    s_data.settings.formula_type = FEED_TYPE_POWDER;
+    s_data.plans[0] = (feeding_plan_t){
+        .from_month = 1, .through_month = 3, .type = FEED_TYPE_POWDER, .status = FEED_PLAN_VERIFIED,
+        .min_ml = 95, .max_ml = 120, .interval_units = 42, .reference = "OLD-PLAN",
+    };
+    assert(feeding_append(&s_data, (feeding_record_t){.stamp = now - 300, .ml = 110}));
+    assert(apply_clock((movement_clock_sample_t){now, at}, at));
+    go(PAGE_HOME, 0);
+    render();
+    assert(s_page == PAGE_HOME && !s_alarm.due && strcmp(view.interval_hint, "请重选提醒间隔") == 0);
+    go(PAGE_MENU, MENU_REFERENCE);
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    render();
+    assert(view.reference_page == FEED_REF_PREPARATION && view.page_count == 3 && !view.preparation);
+
+    go(PAGE_MENU, MENU_SETTINGS);
+    press(BSP_BTN_OK, false, at);
+    s_focus = SET_INTERVAL_MODE;
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_UP, false, at);
+    press(BSP_BTN_OK, false, at);
+    render();
+    assert(strcmp(view.rows[SET_INTERVAL].value, "自动 · 180 分钟") == 0);
+    assert(strcmp(view.rows[SET_DEFAULT_ML].value, "自动 · 90 mL") == 0);
+    s_focus = SET_PREPARATION;
+    press(BSP_BTN_OK, false, at);
+    assert(s_page == PAGE_PREPARATION && s_focus == PREP_WATER);
+    press(BSP_BTN_OK, false, at);
+    for (unsigned i = 0; i < 7; ++i) {
+        press(BSP_BTN_UP, true, at);
+    }
+    press(BSP_BTN_OK, false, at);
+    s_focus = PREP_CONFIRM;
+    press(BSP_BTN_OK, false, at);
+    assert(s_focus == PREP_REFERENCE && strstr(s_notice, "编号"));
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_UP, false, at);
+    press(BSP_BTN_OK, true, at);
+    assert(s_page == PAGE_PREPARATION && strcmp(s_preparation.reference, "0") == 0);
+    s_focus = PREP_BASIS;
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_UP, false, at);
+    press(BSP_BTN_OK, false, at);
+    s_focus = PREP_CONFIRM;
+    press(BSP_BTN_OK, false, at);
+    assert(s_page == PAGE_SETTINGS && s_preparation.status == FEED_PLAN_VERIFIED);
+    assert(!flash.preparation_configured && flash.count == 1);
+
+    return_home(at);
+    assert(s_page == PAGE_SETTINGS_EXIT && s_focus == SET_EXIT_SAVE);
+    fail_save = true;
+    press(BSP_BTN_OK, false, at);
+    assert(s_page == PAGE_SETTINGS_EXIT && !flash.preparation_configured);
+    fail_save = false;
+    press(BSP_BTN_OK, false, at);
+    assert(s_page == PAGE_HOME && flash.preparation_configured);
+    assert(flash.count == 1 && flash.plans[0].min_ml == 95);
+    assert(s_alarm.due == now - 300 + 180 * 60);
+    press(BSP_BTN_OK, false, at);
+    assert(flash.count == 2 && feeding_latest(&flash)->ml == 90);
+    go(PAGE_MENU, MENU_REFERENCE);
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    render();
+    assert(view.reference_page == FEED_REF_PREPARATION && view.preparation->water_c == 70);
+}
+
 int main(void)
 {
     const int64_t second = 1000000;
@@ -475,13 +556,13 @@ int main(void)
     press(BSP_BTN_OK, false, fake_now);
     render();
     assert(view.kind == FEED_UI_REFERENCE && view.reference_page == FEED_REF_OVERVIEW);
-    assert(view.page_number == 1 && view.page_count == 3);
+    assert(view.page_number == 1 && view.page_count == 2);
     press(BSP_BTN_DOWN, false, fake_now);
     render();
-    assert(view.reference_page == FEED_REF_PLAN);
+    assert(view.reference_page == FEED_REF_NOTES && view.page_number == 2);
     press(BSP_BTN_OK, false, fake_now);
     render();
-    assert(view.reference_page == FEED_REF_NOTES && view.page_number == 3 && view.page_count == 3);
+    assert(view.reference_page == FEED_REF_OVERVIEW && view.page_number == 1 && view.page_count == 2);
 
     // Fixed menus show the visible page, not the selected row number.
     go(PAGE_MENU, MENU_UNDO);
@@ -533,7 +614,7 @@ int main(void)
     // Age is unavailable before a birth date is saved.
     go(PAGE_REFERENCE, FEED_REF_OVERVIEW);
     render();
-    assert(!view.reference_age_known && !view.reference.plan);
+    assert(!view.reference_age_known && !view.preparation);
 
     uint32_t before_month_one;
     assert(movement_date_encode((movement_date_t){2026, 12, 7, 23, 30, 0}, &before_month_one));
@@ -551,14 +632,13 @@ int main(void)
     press(BSP_BTN_OK, false, fake_now);
     assert(s_page == PAGE_SETTINGS && s_birth.birth_day && !flash.birth.birth_day);
     render();
-    assert(view.row_count == 14 && strcmp(view.rows[1].name, "喂养方式") == 0);
+    assert(view.row_count == SET_ITEMS && strcmp(view.rows[SET_PATTERN].name, "喂养方式") == 0);
     assert(strcmp(view.rows[SET_BIRTH].value, "2026-11-08 00:00") == 0);
     assert(strcmp(view.rows[SET_PATTERN].value, "纯配方") == 0);
     assert(s_settings.formula_type == FEED_TYPE_POWDER);
     assert(strcmp(view.rows[SET_DEFAULT_ML].value, "自动 · 量未知") == 0);
     s_focus = SET_INTERVAL_MODE;
     press(BSP_BTN_OK, false, fake_now);
-    press(BSP_BTN_UP, false, fake_now);
     press(BSP_BTN_UP, false, fake_now);
     press(BSP_BTN_OK, false, fake_now);
     return_home(fake_now);
@@ -771,5 +851,6 @@ int main(void)
     assert(s_page == PAGE_MENU && !s_import && flash.count == 2);
     newborn_transition();
     edit_after_clock_setup();
+    unified_feeding_settings();
     puts("Feeding app flow tests passed");
 }

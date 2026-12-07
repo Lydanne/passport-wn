@@ -9,7 +9,7 @@ typedef enum {
 } feeding_ui_kind_t;
 
 typedef enum {
-    FEED_REF_OVERVIEW, FEED_REF_PLAN, FEED_REF_NOTES, FEED_REF_COUNT,
+    FEED_REF_OVERVIEW, FEED_REF_PREPARATION, FEED_REF_NOTES, FEED_REF_COUNT,
 } feeding_reference_page_t;
 
 typedef enum {
@@ -39,11 +39,11 @@ typedef struct {
     int week_end;
     feeding_day_t week[7];
     feeding_hours_t hours;
-    feeding_reference_t reference;
+    const feeding_plan_t *preparation;
     feeding_guide_t guide;
     feeding_reference_page_t reference_page;
     unsigned reference_type, reference_month;
-    bool powdered, special, reference_age_known;
+    bool powdered, reference_age_known;
     char source_edit[FEEDING_SOURCE_CHARS + 1];
     unsigned source_cursor;
 } feeding_view_t;

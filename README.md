@@ -2,7 +2,7 @@
 
 # 喂奶助手
 
-FoloToy AI Passport 上的离线喂奶日志和提醒。首页显示今日记录次数、下次提醒倒计时、上次喂奶和电量。短按中键会保存一笔，并带入设置中的喂养方式和常用奶量。需要修正时可打开明细。
+FoloToy AI Passport 上的离线喂奶日志和提醒。首页显示今日记录次数、下次提醒倒计时、上次喂奶和电量。短按中键会保存一笔，并带入设置中的喂养方式和常用奶量。需要修正时可打开明细。出生时间、喂养方式、常用奶量及提醒都在「设置」中管理，喂养参考按年龄更新。
 
 ![正常倒计时、提醒待确认和暗黑跨日的三个首页](docs/assets/feeding-assistant/home-screens.png)
 
@@ -16,4 +16,4 @@ FoloToy AI Passport 上的离线喂奶日志和提醒。首页显示今日记录
 
 ## 固件
 
-用 ESP-IDF 5.5.3 运行 `./tools/validate.sh`。已校验的合并固件为 `build/FoloToy-AI-Passport-full.bin`，写入地址为 `0x0`。从此前版本更新后，首次启动会清空旧版喂奶记录和设置。[构建、刷写与真机验收](docs/assets/feeding-assistant-guide.zh_CN.md#构建与刷写)
+用 ESP-IDF 5.5.3 运行 `./tools/validate.sh`。已校验的合并固件为 `build/FoloToy-AI-Passport-full.bin`，写入地址为 `0x0`。从 v0.2.0 更新时，可在分区相同的设备上仅写入应用以保留记录。旧数据格式升级时，首次启动会重置喂奶记录和设置。[构建、刷写与真机验收](docs/assets/feeding-assistant-guide.zh_CN.md#构建与刷写)

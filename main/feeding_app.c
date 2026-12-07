@@ -29,21 +29,20 @@
 typedef enum {
     PAGE_HOME, PAGE_MENU, PAGE_WEEK, PAGE_HISTORY, PAGE_RECORD, PAGE_RETRY,
     PAGE_SETTINGS, PAGE_CLOCK, PAGE_FIRST, PAGE_RECORD_TIME, PAGE_UNDO,
-    PAGE_REFERENCE, PAGE_PLANS, PAGE_PLAN, PAGE_SOURCE, PAGE_TRANSFER, PAGE_IMPORT, PAGE_HOURS,
+    PAGE_REFERENCE, PAGE_PREPARATION, PAGE_SOURCE, PAGE_TRANSFER, PAGE_IMPORT, PAGE_HOURS,
     PAGE_BIRTH, PAGE_CLEAR_RECORDS, PAGE_SETTINGS_EXIT, PAGE_IMPORT_REVIEW,
 } page_t;
 
 enum {
-    MENU_UNDO, MENU_REFERENCE, MENU_FIRST, MENU_CLOCK, MENU_PHONE, MENU_PLANS, MENU_BACKUP, MENU_SETTINGS, MENU_ITEMS,
+    MENU_UNDO, MENU_REFERENCE, MENU_FIRST, MENU_CLOCK, MENU_PHONE, MENU_BACKUP, MENU_SETTINGS, MENU_ITEMS,
 };
 enum {
-    SET_BIRTH, SET_PATTERN, SET_FORMULA, SET_DEFAULT_ML,
+    SET_BIRTH, SET_PATTERN, SET_FORMULA, SET_DEFAULT_ML, SET_PREPARATION,
     SET_ENABLED, SET_INTERVAL_MODE, SET_INTERVAL, SET_SPECIAL,
     SET_VOLUME, SET_RECORD_SOUND, SET_RECORD_GUARD, SET_THEME, SET_CLEAR_RECORDS, SET_SAVE, SET_ITEMS,
 };
 enum {
-    PLAN_TYPE, PLAN_FROM, PLAN_THROUGH, PLAN_MIN_ML, PLAN_MAX_ML, PLAN_REFERENCE,
-    PLAN_INTERVAL, PLAN_WATER, PLAN_BASIS, PLAN_VERIFY, PLAN_SAVE, PLAN_ITEMS,
+    PREP_WATER, PREP_REFERENCE, PREP_BASIS, PREP_FROM, PREP_THROUGH, PREP_CONFIRM, PREP_CLEAR, PREP_ITEMS,
 };
 enum { RECORD_TYPE, RECORD_AMOUNT, RECORD_TIME, RECORD_SAVE, RECORD_ITEMS };
 enum { DATE_SAVE = MOVEMENT_CONFIRM_TIME, DATE_CLEAR, DATE_ITEMS = DATE_CLEAR };
@@ -62,8 +61,8 @@ extern const char feeding_transfer_page[] __asm__("_binary_feeding_transfer_html
 static feeding_data_t s_data, s_write;
 static feeding_settings_t s_settings;
 static feeding_birth_settings_t s_birth;
-static bool s_record_silent, s_record_guard_disabled;
-static feeding_plan_t s_plan;
+static bool s_record_silent, s_record_guard_disabled, s_preparation_configured;
+static feeding_plan_t s_preparation;
 static feeding_record_t s_record;
 static feeding_alarm_t s_alarm;
 static movement_clock_sample_t s_clock;
@@ -71,9 +70,9 @@ static movement_date_t s_date;
 static QueueHandle_t s_queue;
 static atomic_bool s_input_lost, s_refresh_pending;
 
-static bool s_storage, s_clock_ready, s_attention, s_editing, s_history_today, s_history_from_hours, s_reviewed;
+static bool s_storage, s_clock_ready, s_attention, s_editing, s_history_today, s_history_from_hours;
 static bool s_record_from_home;
-static unsigned s_focus, s_plan_slot, s_history_focus, s_source_cursor, s_clock_back_focus;
+static unsigned s_focus, s_history_focus, s_source_cursor, s_clock_back_focus;
 static unsigned s_settings_resume, s_default_ml_draft;
 static int s_history_day, s_week_day, s_hours_day;
 static page_t s_page, s_clock_back, s_hours_back, s_settings_destination;
@@ -168,7 +167,7 @@ static void rebase_alarm(int64_t at)
     uint32_t stamp = 0;
     bool valid = clock_at(at, &stamp);
     uint32_t previous_due = s_alarm.due;
-    s_alarm_interval = feeding_interval_minutes(s_data.plans, &s_data.settings, s_data.birth, valid, stamp);
+    s_alarm_interval = feeding_interval_minutes(&s_data.settings, s_data.birth, valid, stamp);
     feeding_alarm_rebase(&s_alarm, &s_data, valid, stamp);
     if (previous_due != s_alarm.due) {
         acknowledge();
@@ -195,8 +194,8 @@ static bool poll_alarm(int64_t at)
         return false;
     }
     bool interval_changed = false;
-    if (s_data.birth.interval_mode != FEED_INTERVAL_MANUAL && s_now >= next_birth_day(previous)) {
-        unsigned minutes = feeding_interval_minutes(s_data.plans, &s_data.settings, s_data.birth, true, s_now);
+    if (s_data.birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA && s_now >= next_birth_day(previous)) {
+        unsigned minutes = feeding_interval_minutes(&s_data.settings, s_data.birth, true, s_now);
         interval_changed = s_alarm_interval != minutes;
         if (interval_changed && feeding_latest_through(&s_data, s_now)) {
             rebase_alarm(at);
@@ -599,8 +598,8 @@ static void home_action(bsp_btn_t button, bool held, int64_t input_at, int64_t n
         feeding_age_t age = feeding_birth_age(s_data.birth, true, stamp);
         s_record = (feeding_record_t){
             .stamp = stamp,
-            .type = feeding_plan_type(&s_data.settings),
-            .ml = feeding_record_default_ml(s_data.plans, &s_data.settings, age),
+            .type = feeding_record_type(&s_data.settings),
+            .ml = feeding_record_default_ml(&s_data.settings, age),
         };
         save_record(true, now);
     }
@@ -621,6 +620,9 @@ static void menu_action(int64_t now)
         break;
     case MENU_SETTINGS:
         s_settings = s_data.settings;
+        s_preparation_configured = s_data.preparation_configured;
+        s_preparation = s_preparation_configured ? s_data.plans[FEEDING_PREPARATION_SLOT]
+                                                         : (feeding_plan_t){0};
         s_birth = s_data.birth;
         s_record_silent = s_data.record_silent;
         s_record_guard_disabled = s_data.record_guard_disabled;
@@ -645,15 +647,15 @@ static void menu_action(int64_t now)
     case MENU_BACKUP:
         open_transfer(false, PAGE_MENU, now);
         break;
-    case MENU_PLANS:
-        go(PAGE_PLANS, 0);
-        break;
     }
 }
 
 static bool settings_changed(void)
 {
     return memcmp(&s_settings, &s_data.settings, sizeof(s_settings)) != 0 ||
+           s_preparation_configured != !!s_data.preparation_configured ||
+           (s_preparation_configured &&
+            memcmp(&s_preparation, &s_data.plans[FEEDING_PREPARATION_SLOT], sizeof(s_preparation)) != 0) ||
            memcmp(&s_birth, &s_data.birth, sizeof(s_birth)) != 0 ||
            s_record_silent != !!s_data.record_silent ||
            s_record_guard_disabled != !!s_data.record_guard_disabled;
@@ -679,6 +681,10 @@ static void save_settings(page_t destination, int64_t at)
 {
     s_write = s_data;
     s_write.settings = s_settings;
+    s_write.preparation_configured = s_preparation_configured;
+    if (s_preparation_configured || s_data.preparation_configured) {
+        s_write.plans[FEEDING_PREPARATION_SLOT] = s_preparation_configured ? s_preparation : (feeding_plan_t){0};
+    }
     s_write.birth = s_birth;
     s_write.record_silent = s_record_silent;
     s_write.record_guard_disabled = s_record_guard_disabled;
@@ -710,7 +716,10 @@ static void adjust_settings(int direction, int step)
     switch (s_focus) {
     case SET_ENABLED: s_settings.enabled ^= 1; break;
     case SET_INTERVAL_MODE:
-        s_birth.interval_mode = wrap(s_birth.interval_mode, direction, 0, FEED_INTERVAL_MODE_COUNT - 1);
+        s_birth.interval_mode = s_birth.interval_mode == FEED_INTERVAL_LEGACY_PLAN
+                              ? (direction > 0 ? FEED_INTERVAL_AUTO_FORMULA : FEED_INTERVAL_MANUAL)
+                              : (s_birth.interval_mode == FEED_INTERVAL_MANUAL
+                                 ? FEED_INTERVAL_AUTO_FORMULA : FEED_INTERVAL_MANUAL);
         break;
     case SET_INTERVAL:
         s_settings.interval_min = adjust(s_settings.interval_min, step, FEEDING_MIN_INTERVAL, FEEDING_MAX_INTERVAL);
@@ -800,25 +809,30 @@ static void save_date(bool clear, int64_t at)
     notify(clear ? "已清除首次提醒" : "已安排首次提醒", at);
 }
 
-static void open_plan(void)
+static void open_preparation(void)
 {
-    s_plan_slot = s_focus;
-    s_reviewed = false;
-    s_plan = s_data.plans[s_plan_slot];
-    if (s_plan.status == FEED_PLAN_EMPTY) {
-        s_plan.type = feeding_plan_type(&s_data.settings);
-        feeding_age_t age = feeding_birth_age(s_data.birth, s_clock_ready, s_now);
-        s_plan.from_month = age.known && age.months <= FEEDING_MAX_AGE ? age.months : 0;
-        s_plan.through_month = s_plan.from_month;
+    if (!s_preparation_configured) {
+        feeding_age_t age = feeding_birth_age(s_birth, s_clock_ready, s_now);
+        unsigned month = age.known && age.months <= FEEDING_MAX_AGE ? age.months : 0;
+        s_preparation = (feeding_plan_t){
+            .type = FEED_TYPE_POWDER, .from_month = month, .through_month = month,
+        };
     }
-    go(PAGE_PLAN, PLAN_TYPE);
+    go(PAGE_PREPARATION, PREP_WATER);
+}
+
+static void preparation_pending(void)
+{
+    s_preparation.status = FEED_PLAN_PENDING;
+    s_preparation.checked_on = 0;
+    s_preparation_configured = true;
 }
 
 static void open_source(void)
 {
-    size_t size = strlen(s_plan.reference);
+    size_t size = strlen(s_preparation.reference);
     memset(s_source, ' ', FEEDING_SOURCE_CHARS);
-    memcpy(s_source, s_plan.reference, size);
+    memcpy(s_source, s_preparation.reference, size);
     s_source[FEEDING_SOURCE_CHARS] = '\0';
     s_source_cursor = 0;
     go(PAGE_SOURCE, 0);
@@ -831,12 +845,12 @@ static void save_source(void)
         --size;
     }
     s_source[size] = '\0';
-    if (strcmp(s_plan.reference, s_source) != 0) {
-        memset(s_plan.reference, 0, sizeof(s_plan.reference));
-        memcpy(s_plan.reference, s_source, size);
-        s_plan.status = FEED_PLAN_PENDING;
+    if (strcmp(s_preparation.reference, s_source) != 0) {
+        memset(s_preparation.reference, 0, sizeof(s_preparation.reference));
+        memcpy(s_preparation.reference, s_source, size);
+        preparation_pending();
     }
-    go(PAGE_PLAN, PLAN_REFERENCE);
+    go(PAGE_PREPARATION, PREP_REFERENCE);
 }
 
 static void source_action(bsp_btn_t button, bool held)
@@ -856,76 +870,56 @@ static void source_action(bsp_btn_t button, bool held)
     s_source[s_source_cursor] = alphabet[wrap(position, step, 0, (int)sizeof(alphabet) - 2)];
 }
 
-static void adjust_plan(int direction, int step)
+static void adjust_preparation(int direction, int step)
 {
-    if (s_focus != PLAN_VERIFY) {
-        s_plan.status = FEED_PLAN_PENDING;
-    }
+    feeding_plan_t before = s_preparation;
     switch (s_focus) {
-    case PLAN_TYPE:
-        s_plan.type = wrap(s_plan.type, direction, 0, FEED_TYPE_COUNT - 1);
-        if (s_plan.type != FEED_TYPE_POWDER) {
-            s_plan.water_c = 0;
-            s_plan.basis = FEED_BASIS_NONE;
+    case PREP_FROM:
+        s_preparation.from_month = adjust(s_preparation.from_month, step, 0, FEEDING_MAX_AGE);
+        if (s_preparation.through_month < s_preparation.from_month) {
+            s_preparation.through_month = s_preparation.from_month;
         }
         break;
-    case PLAN_FROM:
-        s_plan.from_month = adjust(s_plan.from_month, step, 0, FEEDING_MAX_AGE);
-        if (s_plan.through_month < s_plan.from_month) {
-            s_plan.through_month = s_plan.from_month;
-        }
+    case PREP_THROUGH:
+        s_preparation.through_month = adjust(s_preparation.through_month, step,
+                                             s_preparation.from_month, FEEDING_MAX_AGE);
         break;
-    case PLAN_THROUGH:
-        s_plan.through_month = adjust(s_plan.through_month, step, s_plan.from_month, FEEDING_MAX_AGE);
-        break;
-    case PLAN_MIN_ML:
-        s_plan.min_ml = adjust(s_plan.min_ml, step, 0, FEEDING_MAX_ML);
-        if (!s_plan.min_ml || s_plan.max_ml < s_plan.min_ml) {
-            s_plan.max_ml = s_plan.min_ml;
-        }
-        break;
-    case PLAN_MAX_ML:
-        s_plan.max_ml = adjust(s_plan.max_ml, step, 0, FEEDING_MAX_ML);
-        if (!s_plan.min_ml || s_plan.max_ml < s_plan.min_ml) {
-            s_plan.min_ml = s_plan.max_ml;
-        }
-        break;
-    case PLAN_INTERVAL:
-        s_plan.interval_units = adjust(s_plan.interval_units, step, 0, UINT8_MAX);
-        break;
-    case PLAN_WATER: s_plan.water_c = adjust(s_plan.water_c, step, 0, 99); break;
-    case PLAN_BASIS: s_plan.basis = wrap(s_plan.basis, direction, 0, FEED_BASIS_COUNT - 1); break;
-    case PLAN_VERIFY:
-        s_plan.status = wrap(s_plan.status, direction, 0, FEED_PLAN_STATUS_COUNT - 1);
-        s_reviewed = s_plan.status == FEED_PLAN_VERIFIED;
-        break;
+    case PREP_WATER: s_preparation.water_c = adjust(s_preparation.water_c, step, 0, 99); break;
+    case PREP_BASIS: s_preparation.basis = wrap(s_preparation.basis, direction, 0, FEED_BASIS_COUNT - 1); break;
+    }
+    if (memcmp(&before, &s_preparation, sizeof(s_preparation)) != 0) {
+        preparation_pending();
     }
 }
 
-static void save_plan(int64_t at)
+static void confirm_preparation(int64_t at)
 {
-    if (s_plan.status == FEED_PLAN_VERIFIED && s_reviewed && !s_clock_ready) {
+    if (!s_preparation.water_c) {
+        go(PAGE_PREPARATION, PREP_WATER);
+        notify("请填写冲调用水温度", at);
+        return;
+    }
+    if (!s_preparation.reference[strspn(s_preparation.reference, " ")]) {
+        go(PAGE_PREPARATION, PREP_REFERENCE);
+        notify("请填写产品编号", at);
+        return;
+    }
+    if (!s_clock_ready) {
         notify("确认核对日期前请校时", at);
         return;
     }
-    if (s_plan.status == FEED_PLAN_EMPTY) {
-        s_plan = (feeding_plan_t){0};
-    } else if (s_plan.status == FEED_PLAN_VERIFIED && s_reviewed) {
-        s_plan.checked_on = s_now / MOVEMENT_DAY * MOVEMENT_DAY;
-    }
-    if (!feeding_plan_valid(&s_plan)) {
-        notify("核对编号、数值及依据", at);
+    feeding_plan_t checked = s_preparation;
+    checked.status = FEED_PLAN_VERIFIED;
+    checked.checked_on = s_now / MOVEMENT_DAY * MOVEMENT_DAY;
+    if (!feeding_plan_valid(&checked)) {
+        go(PAGE_PREPARATION, PREP_BASIS);
+        notify("请核对温度、月龄和指南", at);
         return;
     }
-    s_write = s_data;
-    s_write.plans[s_plan_slot] = s_plan;
-    if (!persist()) {
-        notify("保存失败，可重试", at);
-        return;
-    }
-    rebase_alarm(at);
-    go(PAGE_PLANS, s_plan_slot);
-    notify("方案已保存", at);
+    s_preparation = checked;
+    s_preparation_configured = true;
+    go(PAGE_SETTINGS, SET_PREPARATION);
+    notify("核对完成，保存后生效", at);
 }
 
 static unsigned rows_on_page(void)
@@ -944,8 +938,7 @@ static unsigned rows_on_page(void)
     case PAGE_IMPORT_REVIEW: return s_import_report.uncertain;
     case PAGE_RETRY:
     case PAGE_UNDO: return 1;
-    case PAGE_PLANS: return FEEDING_PLAN_SLOTS;
-    case PAGE_PLAN: return PLAN_ITEMS;
+    case PAGE_PREPARATION: return PREP_ITEMS;
     default: return 0;
     }
 }
@@ -979,8 +972,7 @@ static void back(int64_t now)
     case PAGE_RECORD_TIME: go(PAGE_RECORD, RECORD_TIME); break;
     case PAGE_UNDO: go(PAGE_MENU, MENU_UNDO); break;
     case PAGE_REFERENCE: go(PAGE_MENU, MENU_REFERENCE); break;
-    case PAGE_PLANS: go(PAGE_MENU, MENU_PLANS); break;
-    case PAGE_PLAN: go(PAGE_PLANS, s_plan_slot); break;
+    case PAGE_PREPARATION: go(PAGE_SETTINGS, SET_PREPARATION); break;
     case PAGE_TRANSFER: leave_transfer(false, now); break;
     case PAGE_IMPORT: discard_import(); go(PAGE_MENU, MENU_BACKUP); break;
     case PAGE_IMPORT_REVIEW: go(PAGE_IMPORT, IMPORT_REVIEW); break;
@@ -990,11 +982,16 @@ static void back(int64_t now)
 
 static void return_home(int64_t now)
 {
+    if (s_page == PAGE_SOURCE) {
+        save_source();
+    }
     if (s_page == PAGE_TRANSFER) {
         leave_transfer(true, now);
-    } else if (s_page == PAGE_SETTINGS || s_page == PAGE_BIRTH || s_page == PAGE_CLEAR_RECORDS) {
+    } else if (s_page == PAGE_SETTINGS || s_page == PAGE_BIRTH ||
+               s_page == PAGE_CLEAR_RECORDS || s_page == PAGE_PREPARATION) {
         unsigned resume = s_page == PAGE_SETTINGS ? s_focus
-                          : s_page == PAGE_BIRTH ? SET_BIRTH : SET_CLEAR_RECORDS;
+                          : s_page == PAGE_BIRTH ? SET_BIRTH
+                          : s_page == PAGE_PREPARATION ? SET_PREPARATION : SET_CLEAR_RECORDS;
         leave_settings(PAGE_HOME, resume);
     } else if (s_page == PAGE_SETTINGS_EXIT) {
         s_settings_destination = PAGE_HOME;
@@ -1048,8 +1045,8 @@ static void step_field(int direction, bool held)
             s_record.ml = adjust(s_record.ml, step, 0, FEEDING_MAX_ML);
         }
         break;
-    case PAGE_PLAN:
-        adjust_plan(direction, step);
+    case PAGE_PREPARATION:
+        adjust_preparation(direction, step);
         break;
     default:
         break;
@@ -1060,8 +1057,7 @@ static bool repeat_field(void)
 {
     return s_editing && ((s_page == PAGE_RECORD && s_focus == RECORD_AMOUNT) ||
                         (s_page == PAGE_SETTINGS && (s_focus == SET_INTERVAL || s_focus == SET_DEFAULT_ML)) ||
-                        (s_page == PAGE_PLAN && (s_focus == PLAN_MIN_ML || s_focus == PLAN_MAX_ML ||
-                                                 s_focus == PLAN_WATER || s_focus == PLAN_INTERVAL)));
+                        (s_page == PAGE_PREPARATION && s_focus == PREP_WATER));
 }
 
 static void choose_field(int64_t now)
@@ -1118,6 +1114,14 @@ static void choose_field(int64_t now)
             open_date(PAGE_BIRTH, stamp);
             return;
         }
+        if (s_focus == SET_PREPARATION) {
+            if (feeding_uses_powder(&s_settings)) {
+                open_preparation();
+            } else {
+                notify("仅用于配方奶粉", now);
+            }
+            return;
+        }
         if (s_focus == SET_THEME || s_focus == SET_RECORD_SOUND || s_focus == SET_RECORD_GUARD ||
             s_focus == SET_ENABLED || s_focus == SET_SPECIAL) {
             adjust_settings(1, 1);
@@ -1141,7 +1145,7 @@ static void choose_field(int64_t now)
         if (s_focus == SET_DEFAULT_ML && !s_editing) {
             feeding_age_t age = feeding_birth_age(s_birth, s_clock_ready, s_now);
             s_default_ml_draft = s_settings.default_ml ? s_settings.default_ml
-                : feeding_record_default_ml(s_data.plans, &s_settings, age);
+                : feeding_record_default_ml(&s_settings, age);
         }
         break;
     case PAGE_BIRTH:
@@ -1168,25 +1172,29 @@ static void choose_field(int64_t now)
             return;
         }
         break;
-    case PAGE_PLANS:
-        open_plan();
-        return;
-    case PAGE_PLAN:
-        if (s_focus == PLAN_REFERENCE) {
+    case PAGE_PREPARATION:
+        if (s_focus == PREP_REFERENCE) {
             open_source();
             return;
         }
-        if (s_focus == PLAN_SAVE) {
-            save_plan(now);
+        if (s_focus == PREP_CONFIRM) {
+            confirm_preparation(now);
             return;
         }
-        if ((s_focus == PLAN_WATER || s_focus == PLAN_BASIS) && s_plan.type != FEED_TYPE_POWDER) {
+        if (s_focus == PREP_CLEAR) {
+            s_preparation_configured = false;
+            go(PAGE_SETTINGS, SET_PREPARATION);
             return;
         }
         break;
     default: return;
     }
     s_editing = !s_editing;
+}
+
+static unsigned reference_pages(void)
+{
+    return feeding_uses_powder(&s_data.settings) && !s_data.settings.special ? FEED_REF_COUNT : FEED_REF_COUNT - 1;
 }
 
 static void apply_action(input_t input, bool held, int64_t now)
@@ -1229,10 +1237,11 @@ static void apply_action(input_t input, bool held, int64_t now)
         return;
     }
     if (s_page == PAGE_REFERENCE) {
+        unsigned count = reference_pages();
         if (input.button == BSP_BTN_OK) {
-            s_focus = wrap(s_focus, 1, 0, FEED_REF_COUNT - 1);
+            s_focus = wrap(s_focus, 1, 0, count - 1);
         } else {
-            s_focus = adjust(s_focus, input.button == BSP_BTN_UP ? -1 : 1, 0, FEED_REF_COUNT - 1);
+            s_focus = adjust(s_focus, input.button == BSP_BTN_UP ? -1 : 1, 0, count - 1);
         }
         return;
     }
@@ -1307,6 +1316,9 @@ static const char *birth_age_hint(feeding_birth_settings_t birth)
 
 static const char *auto_interval_hint(const feeding_settings_t *settings, feeding_birth_settings_t birth)
 {
+    if (birth.interval_mode == FEED_INTERVAL_LEGACY_PLAN) {
+        return "请重选提醒间隔";
+    }
     if (!feeding_birth_age(birth, s_clock_ready, s_now).known) {
         return birth_age_hint(birth);
     }
@@ -1316,10 +1328,10 @@ static const char *auto_interval_hint(const feeding_settings_t *settings, feedin
     if (birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA && settings->pattern != FEED_PATTERN_FORMULA) {
         return "仅纯配方可用此模式";
     }
-    if (feeding_plan_type(settings) == FEED_TYPE_UNKNOWN) {
-        return settings->pattern == FEED_PATTERN_FORMULA ? "请选择配方产品" : "请选择喂养方式";
+    if (settings->formula_type == FEED_TYPE_UNKNOWN) {
+        return "请选择配方产品";
     }
-    return "无已核对固定间隔";
+    return "当前年龄无自动间隔";
 }
 
 static const char *feeding_pattern_name(unsigned pattern)
@@ -1331,10 +1343,10 @@ static const char *feeding_pattern_name(unsigned pattern)
 static void view_settings(feeding_view_t *view)
 {
     static const char *const rows[] = {
-        "出生日期", "喂养方式", "配方产品", "常用奶量", "喂奶提醒", "间隔计算", "提醒间隔",
+        "出生日期", "喂养方式", "配方产品", "常用奶量", "奶粉冲调", "喂奶提醒", "间隔计算", "提醒间隔",
         "特殊喂养", "响铃音量", "记录提示音", "防误记录", "主题", "清空记录", "保存并生效",
     };
-    static const char *const modes[] = {"手动", "自动 · 已核对方案", "自动 · 仅喝配方奶"};
+    static const char *const modes[] = {"手动", "待重选", "自动 · 仅喝配方奶"};
     view->title = settings_changed() ? "设置 · 未保存" : "设置";
     view->subtitle = s_focus == SET_INTERVAL_MODE && s_birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA
                          ? "仅适用足月且只喝配方奶"
@@ -1363,7 +1375,7 @@ static void view_settings(feeding_view_t *view)
     value_text(view, SET_INTERVAL_MODE, modes[s_birth.interval_mode]);
     value_text(view, SET_RECORD_SOUND, s_record_silent ? "关闭" : "开启");
     value_text(view, SET_RECORD_GUARD, s_record_guard_disabled ? "关闭" : "开启 · 1 分钟");
-    unsigned minutes = feeding_interval_minutes(s_data.plans, &s_settings, s_birth, s_clock_ready, s_now);
+    unsigned minutes = feeding_interval_minutes(&s_settings, s_birth, s_clock_ready, s_now);
     if (minutes) {
         snprintf(view->rows[SET_INTERVAL].value, sizeof(view->rows[0].value), "%s%u 分钟",
                  s_birth.interval_mode == FEED_INTERVAL_MANUAL ? "" : "自动 · ", minutes);
@@ -1378,13 +1390,23 @@ static void view_settings(feeding_view_t *view)
     value_text(view, SET_PATTERN, feeding_pattern_name(s_settings.pattern));
     value_text(view, SET_FORMULA, feeding_ui_type(s_settings.formula_type));
     feeding_age_t age = feeding_birth_age(s_birth, s_clock_ready, s_now);
-    unsigned ml = feeding_record_default_ml(s_data.plans, &s_settings, age);
+    unsigned ml = feeding_record_default_ml(&s_settings, age);
     if (s_settings.default_ml) {
         value_amount(view, SET_DEFAULT_ML, s_settings.default_ml);
     } else if (ml) {
         snprintf(view->rows[SET_DEFAULT_ML].value, sizeof(view->rows[0].value), "自动 · %u mL", ml);
     } else {
         value_text(view, SET_DEFAULT_ML, "自动 · 量未知");
+    }
+    if (!feeding_uses_powder(&s_settings)) {
+        value_text(view, SET_PREPARATION, "不适用");
+    } else if (s_preparation_configured && feeding_preparation_applies(&s_preparation, &s_settings, age)) {
+        snprintf(view->rows[SET_PREPARATION].value, sizeof(view->rows[0].value), "%u °C · 已核对",
+                 s_preparation.water_c);
+    } else if (s_preparation_configured) {
+        value_text(view, SET_PREPARATION, s_preparation.status == FEED_PLAN_VERIFIED ? "请核对适用范围" : "待核对");
+    } else {
+        value_text(view, SET_PREPARATION, "未填写");
     }
     value_text(view, SET_SPECIAL, s_settings.special ? "是" : "否");
     value_text(view, SET_THEME, s_settings.dark ? "暗黑" : "浅黄");
@@ -1523,45 +1545,25 @@ static void view_hours(feeding_view_t *view, char date[48])
     view->hours = feeding_hours(&s_data, s_hours_day);
 }
 
-static const char *plan_status(unsigned status)
-{
-    static const char *const names[] = {"空位", "待核对", "已核对适用", "依据不一致"};
-    return names[status];
-}
-
-static void view_plan(feeding_view_t *view)
+static void view_preparation(feeding_view_t *view)
 {
     static const char *const rows[] = {
-        "适用喂养类型", "起始月龄", "末尾月龄", "参考奶量下限", "参考奶量上限",
-        "产品或方案编号", "方案提醒间隔", "冲调用水温度", "适用公共指南", "核对状态", "保存方案",
+        "冲调用水温度", "产品编号", "适用公共指南", "起始月龄", "末尾月龄",
+        "确认已核对", "清除冲调说明",
     };
-    view->title = "录入喂养方案";
-    view->subtitle = s_plan.status == FEED_PLAN_VERIFIED ? "当前标记为已核对" : "逐项核对后再确认";
-    row_names(view, rows, PLAN_ITEMS);
-    value_text(view, PLAN_TYPE, feeding_ui_type(s_plan.type));
-    snprintf(view->rows[PLAN_FROM].value, sizeof(view->rows[0].value), "%u 个月", s_plan.from_month);
-    snprintf(view->rows[PLAN_THROUGH].value, sizeof(view->rows[0].value), "%u 个月", s_plan.through_month);
-    value_amount(view, PLAN_MIN_ML, s_plan.min_ml);
-    value_amount(view, PLAN_MAX_ML, s_plan.max_ml);
-    value_text(view, PLAN_REFERENCE, s_plan.reference[0] ? s_plan.reference : "未填写");
-    if (s_plan.interval_units) {
-        snprintf(view->rows[PLAN_INTERVAL].value, sizeof(view->rows[0].value), "%u 分钟",
-                 s_plan.interval_units * FEEDING_PLAN_INTERVAL_UNIT);
+    view->title = "奶粉冲调";
+    view->subtitle = s_focus >= PREP_CONFIRM ? "返回设置后保存" : "按产品说明和指南填写";
+    row_names(view, rows, PREP_ITEMS);
+    if (s_preparation.water_c) {
+        snprintf(view->rows[PREP_WATER].value, sizeof(view->rows[0].value), "%u °C", s_preparation.water_c);
     } else {
-        value_text(view, PLAN_INTERVAL, "未填写");
+        value_text(view, PREP_WATER, "未填写");
     }
-    if (s_plan.type != FEED_TYPE_POWDER) {
-        value_text(view, PLAN_WATER, "不适用");
-        value_text(view, PLAN_BASIS, "不适用");
-    } else {
-        if (s_plan.water_c) {
-            snprintf(view->rows[PLAN_WATER].value, sizeof(view->rows[0].value), "%u °C", s_plan.water_c);
-        } else {
-            value_text(view, PLAN_WATER, "未填写");
-        }
-        value_text(view, PLAN_BASIS, feeding_ui_basis(s_plan.basis));
-    }
-    value_text(view, PLAN_VERIFY, plan_status(s_plan.status));
+    value_text(view, PREP_REFERENCE, s_preparation.reference[0] ? s_preparation.reference : "未填写");
+    value_text(view, PREP_BASIS, feeding_ui_basis(s_preparation.basis));
+    snprintf(view->rows[PREP_FROM].value, sizeof(view->rows[0].value), "%u 个月", s_preparation.from_month);
+    snprintf(view->rows[PREP_THROUGH].value, sizeof(view->rows[0].value), "%u 个月", s_preparation.through_month);
+    value_text(view, PREP_CONFIRM, s_preparation.status == FEED_PLAN_VERIFIED ? "已核对" : "待核对");
 }
 
 static void view_import(feeding_view_t *view, char summary[48])
@@ -1619,13 +1621,12 @@ static void render(void)
 {
     static const char *const menu[] = {
         "撤销最近一笔", "查看喂养参考", "首次提醒", "手动校时",
-        "手机对时", "录入喂养方案", "导出与导入", "设置",
+        "手机对时", "导出与导入", "设置",
     };
-    static const char *const plans[] = {"方案 A", "方案 B", "方案 C", "方案 D"};
     feeding_view_t view = {
         .kind = FEED_UI_LIST,
         .dark = s_page == PAGE_SETTINGS || s_page == PAGE_BIRTH || s_page == PAGE_CLEAR_RECORDS ||
-                s_page == PAGE_SETTINGS_EXIT
+                s_page == PAGE_SETTINGS_EXIT || s_page == PAGE_PREPARATION || s_page == PAGE_SOURCE
                     ? s_settings.dark : s_data.settings.dark,
         .battery = s_battery,
         .focus = s_focus,
@@ -1732,8 +1733,11 @@ static void render(void)
     case PAGE_IMPORT: view_import(&view, subtitle); break;
     case PAGE_IMPORT_REVIEW: view_import_review(&view, row_times); break;
     case PAGE_REFERENCE: {
-        static const char *const titles[] = {"喂养参考", "方案与冲调", "注意事项"};
-        view.title = titles[s_focus];
+        static const char *const titles[] = {"喂养参考", "奶粉冲调", "注意事项"};
+        unsigned count = reference_pages();
+        view.reference_page = s_focus == 0 ? FEED_REF_OVERVIEW
+                            : s_focus == 1 && count == FEED_REF_COUNT ? FEED_REF_PREPARATION : FEED_REF_NOTES;
+        view.title = titles[view.reference_page];
         view.kind = FEED_UI_REFERENCE;
         feeding_age_t age = feeding_birth_age(s_data.birth, s_clock_ready, s_now);
         if (!age.known) {
@@ -1749,40 +1753,30 @@ static void render(void)
             }
             view.subtitle = subtitle;
         }
-        view.reference = feeding_reference(s_data.plans, &s_data.settings, age);
+        const feeding_plan_t *preparation = &s_data.plans[FEEDING_PREPARATION_SLOT];
+        if (s_data.preparation_configured && feeding_preparation_applies(preparation, &s_data.settings, age)) {
+            view.preparation = preparation;
+        }
         view.guide = feeding_guide(&s_data.settings, age);
-        view.reference_page = (feeding_reference_page_t)s_focus;
         view.page_number = s_focus + 1;
-        view.page_count = FEED_REF_COUNT;
-        view.reference_type = s_data.settings.formula_type == FEED_TYPE_LIQUID ? FEED_TYPE_LIQUID
-                              : feeding_plan_type(&s_data.settings);
+        view.page_count = count;
+        view.reference_type = feeding_record_type(&s_data.settings);
+        if (view.reference_type == FEED_TYPE_MIXED && s_data.settings.formula_type == FEED_TYPE_LIQUID) {
+            view.reference_type = FEED_TYPE_LIQUID;
+        }
         view.reference_month = age.months;
         view.reference_age_known = age.known;
-        view.powdered = s_data.settings.formula_type == FEED_TYPE_POWDER;
-        view.special = s_data.settings.special;
+        view.powdered = feeding_uses_powder(&s_data.settings);
         view.footer = s_focus == FEED_REF_OVERVIEW ? "下键 看详情"
-                    : s_focus == FEED_REF_PLAN ? "上键 参考   下键 注意事项" : "上键 返回方案";
+                    : view.reference_page == FEED_REF_PREPARATION ? "上键 参考   下键 注意事项"
+                    : count == FEED_REF_COUNT ? "上键 返回冲调" : "上键 返回参考";
         break;
     }
-    case PAGE_PLANS:
-        view.title = "喂养方案";
-        view.subtitle = "按月龄和喂养类型匹配";
-        row_names(&view, plans, FEEDING_PLAN_SLOTS);
-        for (unsigned i = 0; i < FEEDING_PLAN_SLOTS; ++i) {
-            const feeding_plan_t *plan = &s_data.plans[i];
-            if (plan->status == FEED_PLAN_EMPTY) {
-                value_text(&view, i, "空位");
-            } else {
-                snprintf(view.rows[i].value, sizeof(view.rows[i].value), "%u–%u 月 · %s",
-                         plan->from_month, plan->through_month, plan_status(plan->status));
-            }
-        }
-        break;
-    case PAGE_PLAN: view_plan(&view); break;
+    case PAGE_PREPARATION: view_preparation(&view); break;
     case PAGE_SOURCE:
         view.kind = FEED_UI_SOURCE;
-        view.title = "填写核对编号";
-        view.subtitle = "产品标识或儿科方案编号";
+        view.title = "填写产品编号";
+        view.subtitle = "填写产品说明上的编号";
         view.footer = NULL;
         memcpy(view.source_edit, s_source, sizeof(view.source_edit));
         view.source_cursor = s_source_cursor;

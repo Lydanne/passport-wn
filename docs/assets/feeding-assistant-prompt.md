@@ -5,7 +5,7 @@
 [The illustrated user guide](feeding-assistant-guide.md) documents the
 implemented firmware, controls, and upgrade paths.
 
-Build an offline feeding assistant for FoloToy AI Passport in `passport-wn`. It should help caregivers log feeds quickly, see the next reminder on the home screen, and look up milk amount and preparation information from their selected plan. Read the [repository guidelines](../../AGENTS.md) and [platform documentation](../README.md), check the five Passport skills, and branch from the current baseline. Reuse the BSP and existing button, audio, clock, standby, and local storage implementations. Design a new Chinese interface for feeding with a light background and yellow accents and verify glyph coverage for each screen.
+Build an offline feeding assistant for FoloToy AI Passport in `passport-wn`. It should help caregivers log feeds quickly, see the next reminder on the home screen, and look up age-based feeding and preparation references. Read the [repository guidelines](../../AGENTS.md) and [platform documentation](../README.md), check the five Passport skills, and branch from the current baseline. Reuse the BSP and existing button, audio, clock, standby, and local storage implementations. Design a new Chinese interface for feeding with a light background and yellow accents and verify glyph coverage for each screen.
 
 ## Logging and history
 
@@ -22,14 +22,14 @@ Build an offline feeding assistant for FoloToy AI Passport in `passport-wn`. It 
 
 ## Age, milk amount, and mixing water
 
-- Let caregivers save the birth year, month, day, hour, and minute. Once the clock is set, show elapsed hours on Home before 24 hours, completed days from 24 hours, and completed months after one month. Use that age to match the applicable plan. For the first week, use the applicable evidence-based formula stage for single-feed examples. Label general guidance and verified plan values separately.
-- For powdered formula, display the applicable mixing water temperature in °C from the product instructions and relevant local public-health or pediatric guidance. Show the source, label the value as mixing water temperature, follow the applicable cooling instructions before feeding, and use the product's water-to-powder ratio. Show the mixing water field only for powdered formula.
-- Show a number when the product, applicable conditions, and source are known. If information is incomplete, guidance conflicts, or a special feeding plan is needed, show a prompt to verify the plan and let the caregiver enter verified values. Use a testable offline rule table with applicability, source, and verification date. Display reference amounts separately from amounts actually consumed.
+- Let caregivers save the birth year, month, day, hour, and minute. Once the clock is set, show elapsed hours on Home before 24 hours, completed days from 24 hours, and completed months after one month. Use that age and the feeding pattern for references, including the applicable first-week formula stage. Manage the usual volume and reminder interval in Settings.
+- For powdered formula, check the mixing water temperature in Settings against the current product instructions and applicable public-health or pediatric guidance. Save the product identifier, age range, guidance, and verification date. When applicable, show the temperature and source, and remind caregivers to use the product ratio and to cool and test the feed before use.
+- Prompt for verification if information is incomplete or inapplicable. Follow pediatric advice for special feeding. Label references as per-feed or daily amounts and show actual intake in the record details.
 
 ## Acceptance and delivery
 
-- Record a feed from home and verify reminder recalculation, today's statistics, and the seven-day trend. Undo it and verify the log and next reminder. Correct the birth time or plan and check the reference amount and preparation fields. Test the first 24-hour transition, missing product instructions, an unset clock, and a special feeding plan.
-- Check the audible reminder with the screen off, mute, midnight rollover, recovery after reboot, and Chinese rendering. Implement logging, reminder calculation, and plan matching as independently testable logic and run `./tools/validate.sh`. Deliver a verified merged image for `0x0` and report build, host, device, and outstanding checks. Get my approval before flashing.
+- Record a feed from home and verify reminder recalculation, today's statistics, and the seven-day trend. Undo it and verify the log and next reminder. Correct the birth time or feeding pattern and check the reference amount and preparation fields. Test the first 24-hour transition, missing product instructions, an unset clock, and a special feeding plan.
+- Check the audible reminder with the screen off, mute, midnight rollover, recovery after reboot, and Chinese rendering. Implement logging, reminder calculation, and age matching as independently testable logic and run `./tools/validate.sh`. Deliver a verified merged image for `0x0` and report build, host, device, and outstanding checks. Get my approval before flashing.
 
 ## References
 
