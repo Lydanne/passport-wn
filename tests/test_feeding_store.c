@@ -111,8 +111,20 @@ int main(void)
     assert(data.record_guard_disabled == 1);
     assert(feeding_record_at(&data, 0)->ml == 100 && feeding_record_at(&data, 0)->edited_at == 301);
 
+    fail_write = false;
+    assert(!data.preparation_configured);
+    data.preparation_configured = 1;
+    data.plans[FEEDING_PREPARATION_SLOT] = (feeding_plan_t){
+        .type = FEED_TYPE_POWDER, .status = FEED_PLAN_VERIFIED, .water_c = 70,
+        .basis = FEED_BASIS_WHO, .reference = "TEST-PRODUCT",
+    };
+    assert(feeding_store_save(&data) == ESP_OK);
+    assert(feeding_store_open(&data) == ESP_OK && data.count == 1);
+    assert(data.preparation_configured && data.plans[FEEDING_PREPARATION_SLOT].water_c == 70);
+
     // The first start replaces an old snapshot with the current empty format.
     seed_previous_snapshot();
+    fail_write = true;
     assert(feeding_store_open(&data) == ESP_FAIL && flash_data.version == 4 && flash_size == 16640);
     fail_write = false;
     assert(feeding_store_open(&data) == ESP_OK);

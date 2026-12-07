@@ -6,6 +6,7 @@ enum {
     FEEDING_VERSION = 5,
     FEEDING_CAPACITY = 1024,
     FEEDING_PLAN_SLOTS = 4,
+    FEEDING_PREPARATION_SLOT = FEEDING_PLAN_SLOTS - 1,
     FEEDING_SOURCE_CHARS = 20,
     FEEDING_SETTLED_SLOTS = 16,
     FEEDING_MAX_AGE = 36,
@@ -13,7 +14,6 @@ enum {
     FEEDING_RECORD_COOLDOWN = 60,
     FEEDING_MIN_INTERVAL = 5,
     FEEDING_MAX_INTERVAL = 1440,
-    FEEDING_PLAN_INTERVAL_UNIT = 5,
 };
 
 typedef enum {
@@ -58,12 +58,13 @@ typedef struct {
 typedef struct {
     uint32_t first_at;
     uint16_t interval_min;
-    uint16_t default_ml; // Zero uses the applicable single-feed reference.
+    uint16_t default_ml; // Zero uses the applicable general single-feed reference.
     uint8_t enabled, volume, formula_type, special, dark, pattern, birth_defaults_set, reserved;
 } feeding_settings_t;
 
 typedef enum {
-    FEED_INTERVAL_MANUAL, FEED_INTERVAL_AUTO_PLAN, FEED_INTERVAL_AUTO_FORMULA,
+    // Keep the stored values distinct when loading snapshots from older firmware.
+    FEED_INTERVAL_MANUAL, FEED_INTERVAL_LEGACY_PLAN, FEED_INTERVAL_AUTO_FORMULA,
     FEED_INTERVAL_MODE_COUNT,
 } feeding_interval_mode_t;
 
@@ -83,7 +84,7 @@ typedef struct {
     uint8_t next_settled;
     uint8_t record_silent;
     uint8_t record_guard_disabled; // Zero keeps protection enabled for older snapshots.
-    uint8_t reserved;
+    uint8_t preparation_configured; // The product check uses the last slot of the existing snapshot.
     feeding_birth_settings_t birth;
     uint64_t next_id;
     feeding_record_t records[FEEDING_CAPACITY];
@@ -103,12 +104,6 @@ typedef struct {
     unsigned total, peak, peak_hour, peak_slots;
     uint32_t first, last;
 } feeding_hours_t;
-
-typedef struct {
-    const feeding_plan_t *plan;
-    const feeding_plan_t *preparation;
-    bool show_amount, ambiguous;
-} feeding_reference_t;
 
 typedef enum {
     FEED_GUIDE_UNSET, FEED_GUIDE_SPECIAL, FEED_GUIDE_NURSING_NEWBORN,
@@ -140,17 +135,16 @@ bool feeding_validate(const feeding_data_t *data);
 bool feeding_record_valid(feeding_record_t record);
 bool feeding_record_same_values(const feeding_record_t *a, const feeding_record_t *b);
 bool feeding_plan_valid(const feeding_plan_t *plan);
-feeding_type_t feeding_plan_type(const feeding_settings_t *settings);
+feeding_type_t feeding_record_type(const feeding_settings_t *settings);
+bool feeding_uses_powder(const feeding_settings_t *settings);
 uint32_t feeding_birth_stamp(feeding_birth_settings_t birth);
 feeding_age_t feeding_birth_age(feeding_birth_settings_t birth, bool clock_valid, uint32_t now);
-feeding_reference_t feeding_reference(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
-                                      const feeding_settings_t *settings, feeding_age_t age);
+bool feeding_preparation_applies(const feeding_plan_t *preparation,
+                                const feeding_settings_t *settings, feeding_age_t age);
 feeding_guide_t feeding_guide(const feeding_settings_t *settings, feeding_age_t age);
 feeding_amount_range_t feeding_general_amount_per_feed(feeding_guide_t guide);
-unsigned feeding_record_default_ml(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
-                                   const feeding_settings_t *settings, feeding_age_t age);
-unsigned feeding_interval_minutes(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
-                                  const feeding_settings_t *settings, feeding_birth_settings_t birth,
+unsigned feeding_record_default_ml(const feeding_settings_t *settings, feeding_age_t age);
+unsigned feeding_interval_minutes(const feeding_settings_t *settings, feeding_birth_settings_t birth,
                                   bool clock_valid, uint32_t now);
 const feeding_record_t *feeding_record_at(const feeding_data_t *data, unsigned index);
 const feeding_record_t *feeding_find_record(const feeding_data_t *data, uint64_t id, unsigned *index);

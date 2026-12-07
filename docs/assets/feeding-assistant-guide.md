@@ -32,11 +32,9 @@ interface rendered these examples with sample records.
 | Last feed | The last feeding time, elapsed time, and recorded volume. |
 | Center action and shortcuts | Press Center to log a feed or acknowledge an active reminder. During duplicate protection, this area shows how many seconds until another feed can be logged. Press Down while the bottom-right shortcut shows Details to open the just-saved entry. |
 
-![Editing after midnight, saving settings, mixed feeding, hourly distribution, and import preview](feeding-assistant/feature-screens.png)
+![Feeding settings, reminder settings, the age-based reference, and powdered formula preparation](feeding-assistant/feeding-settings.png)
 
-The top row shows editing a feed after midnight and saving settings. The bottom
-row shows a mixed-feeding plan, tied hourly totals, and an import preview. These
-screens use sample entries and plans.
+These screens are rendered from the app with an example birth time.
 
 ## Buttons, records, and statistics
 
@@ -88,7 +86,7 @@ flowchart TD
 - Undo Latest Feed removes the most recently saved or imported entry. Check
   its time before confirming. In Settings, Clear Records shows the total
   before confirmation. Clearing the log cancels scheduled reminders and keeps
-  settings such as the date of birth and feeding plans.
+  settings such as the date of birth and feeding preferences.
 
 ## Saving settings
 
@@ -98,13 +96,12 @@ hour, and minute. Confirm the time to return to Settings. Press Up once to reach
 Save and Apply. Continue Editing returns to the previous setting. Discard
 Changes exits along the original route.
 
-After you set the birth time, Settings preselects formula feeding and powdered
-formula if neither feeding choice has been made. Edit the feeding pattern,
-formula product, or Usual Volume at any time. In Usual Volume, zero restores
-automatic calculation. The automatic value starts at the lower end of a verified
-single-feed range or the applicable example for the first week or around one
-month. When there is only a daily total or no applicable single-feed amount,
-the amount field stays blank.
+Use Settings for the feeding pattern, formula product, usual volume, and reminder
+interval. After you set the birth time, Settings preselects formula feeding and
+powdered formula if neither feeding choice has been made. Set Usual Volume to
+zero to use an applicable general single-feed example. When there is only a daily
+total or no applicable single-feed amount, the volume field stays blank for you
+to fill in later. A manually entered Usual Volume is what one-button logging uses.
 
 ## Reminders
 
@@ -116,44 +113,40 @@ deadline. Press Center to acknowledge. While the screen is off and there is no
 reminder to acknowledge, the first button press wakes the screen. Follow the
 baby's hunger and fullness cues alongside reminders.
 
-Manual intervals are the default. The verified-plan auto mode uses the date of
-birth and feeding type to find an applicable, verified interval. The formula-only
-auto mode is for full-term babies who receive only infant formula. It prefers
-an applicable verified interval. Otherwise, the device uses 120 minutes on days
-0–2 and 180 minutes from one completed month until six months, based on the CDC's
-early feeding ranges. Outside those ages, if plans conflict, or if special feeding
-applies, Settings and Home explain why no automatic interval is available. The
-interval row shows the calculated minutes and updates with the date and plan.
+Manual intervals are the default. The formula-only auto mode is for full-term
+babies who receive only infant formula. It uses 120 minutes on days 0–2 and
+180 minutes from one completed month until six months, based on the CDC's
+early feeding ranges. Settings shows the calculated minutes. For other ages
+or special feeding, choose a manual interval that suits your needs. If the device
+prompts you to choose an interval after an upgrade, select a mode in Settings
+and save to resume recurring reminders.
 [CDC formula feeding](https://www.cdc.gov/infant-toddler-nutrition/formula-feeding/how-much-and-how-often.html)
 
 Records, settings, and reminder state survive reboot. The device recalculates reminders after phone sync or manual clock setup. A due reminder recovered during clock setup is shown as due.
 
 ## Feeding references
 
-View Feeding References opens three screens. A small centered plum illustrates how stomach capacity changes as a baby grows. The overview shows the applicable group, feeding frequency, and amount, with per-feed and daily totals labeled separately. Numbers are marked as general guidance or values from a verified plan. A mixed-feeding plan and powdered formula preparation can be matched independently. For nursing, follow hunger and fullness cues. The Plan and Preparation screen shows the caregiver's verified plan. The Safety Notes screen covers feeding cues, handling, and when to consult pediatric care. Special feeding mode directs caregivers to pediatric care and suppresses general numerical guidance.
+View Feeding References uses the birth time and current feeding pattern. The
+overview shows a plum to illustrate growth, alongside frequency and per-feed
+or daily amounts where applicable. The Safety Notes screen covers feeding cues,
+handling, and when to consult pediatric care. Feeding with powdered formula adds
+a Preparation screen between them. Follow pediatric advice for special feeding.
 
 For full-term babies fed only formula, first-week single-feed examples change
 at 24, 48, 72, and 168 hours after birth. Enter the birth hour and minute to see
-the applicable range. [Westmead Hospital’s bottle-feeding guide, page 2](https://www.wslhd.health.nsw.gov.au/ArticleDocuments/1371/Infant%20formula%20and%20bottle%20feeding%20fact%20sheet.pdf.aspx#page=2)
+the applicable range. [Westmead Hospital’s bottle-feeding guide, page 2](https://www.nsw.gov.au/sites/default/files/noindex/2026-06/infant-formula-and-bottle-feeding-fact-sheet.pdf#page=2)
 
 General sources were checked on 2026-12-07. The CDC supplies early formula timing. Westmead Hospital supplies the first-week single-feed examples. The American Academy of Pediatrics supplies the end-of-first-month example. The Chinese National Health Commission's assessment guide gives daily milk references at defined age checkpoints, with no interpolation. [CDC breastfeeding](https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/how-much-and-how-often.html) · [CDC formula feeding](https://www.cdc.gov/infant-toddler-nutrition/formula-feeding/how-much-and-how-often.html) · [AAP formula feeding](https://www.healthychildren.org/English/ages-stages/baby/formula-feeding/Pages/amount-and-schedule-of-formula-feedings.aspx) · [Chinese National Health Commission assessment guide](https://www.urumqi.gov.cn/wlmqs/c119302/202503/46a1252c2d0e49ab9eeffe6665107d43/files/3.%E5%9B%BD%E5%AE%B6%E5%8D%AB%E7%94%9F%E5%81%A5%E5%BA%B7%E5%A7%94%E5%8A%9E%E5%85%AC%E5%8E%85%E5%85%B3%E4%BA%8E%E5%8D%B0%E5%8F%91%E5%A9%B4%E5%B9%BC%E5%84%BF%E8%90%A5%E5%85%BB%E5%96%82%E5%85%BB%E8%AF%84%E4%BC%B0%E6%9C%8D%E5%8A%A1%E6%8C%87%E5%8D%97%EF%BC%88%E8%AF%95%E8%A1%8C%EF%BC%89%E7%9A%84%E9%80%9A%E7%9F%A5.pdf) · [CDC hunger and fullness cues](https://www.cdc.gov/infant-toddler-nutrition/mealtime/signs-your-child-is-hungry-or-full.html) · [Review of stomach-capacity models](https://pubmed.ncbi.nlm.nih.gov/18436972/)
 
-1. In Settings, save the birth time and check the feeding pattern and formula
-   product. Once the clock is set, Home and feeding references update the
-   baby's age automatically. Enable special feeding when the baby needs an
-   individualized plan.
-2. Enter the age range, type, amount, and source identifier in a feeding plan
-   slot. Include a reminder interval if the plan specifies one. The identifier
-   supports 20 letters, digits, or common symbols, such as
-   a product identifier from the container or a pediatric care plan reference.
-3. For powdered formula, enter a mixing water temperature you have **checked
-   against both the specific product instructions and applicable guidance**.
-   Select the applicable public guidance, mark the plan as verified, and save.
-   Confirm the clock before saving a new review date.
-4. Open the feeding reference. Changing the age or type selects the applicable
-   plan. The screen prompts for verification when information is missing,
-   instructions conflict, ranges overlap, or special feeding applies. The
-   firmware starts with no product plan.
+1. For powdered formula, open Settings and choose Formula Preparation.
+   Enter the mixing water temperature, product identifier, applicable public
+   guidance, and age range. Check the temperature against the specific
+   product instructions and applicable public guidance.
+2. Choose Confirm Verification to return to Settings, then choose Save and Apply.
+   You can also save the details and return to verify them later.
+3. Open Feeding References and go to Formula Preparation. When the checked
+   details apply, the screen shows the water temperature, source, and date
+   checked. Verify the details again after switching products.
 
 The firmware references were checked on 2026-12-07. The WHO household guidance
 and the Chinese food regulator's consumer guidance require their respective
@@ -168,7 +161,7 @@ feeding. [WHO household guidance](https://www.who.int/publications/i/item/978924
 1. Open Export and Import, join the on-screen temporary hotspot on a phone
    or computer, enter its session password, and visit `http://192.168.4.1`.
 2. A `.wnbak` file contains feeding times, types, recorded volumes, and last
-   edit times. The date of birth, reminder settings, theme, and feeding plans
+   edit times. The date of birth, reminder settings, theme, and formula preparation settings
    stay on the device.
 3. After upload, check the new and retained counts on the device. Open the
    review list to check uncertain times and amounts. Choose confirmed entries
@@ -187,7 +180,11 @@ flowchart LR
 | Data | Compatibility |
 | --- | --- |
 | Backup file | The device accepts the current `.wnbak` format. A stable ID identifies each feed, and reimport keeps the local version. Different IDs with the same time are flagged for review. |
-| Upgrading from an older version | The first boot starts with empty feeding records and default settings. Later boots continue using the newly saved data. |
+| Upgrading from v0.1.0 and other old snapshot formats | The first boot starts with empty feeding records and default settings. Later boots continue using the newly saved data. |
+
+Updating from v0.2.0 with an application image for the same partition layout
+keeps the feeding records and core settings. Former custom plan values are
+inactive. Confirm the current product preparation details in Settings.
 
 ## Build and flash
 
@@ -212,7 +209,7 @@ with `python3 tools/archive_firmware.py verify build/firmware/<SHA-256>`.
 ### Device acceptance
 
 Host checks cover logging, statistics, manual edit times, reminder state,
-plan matching, the old snapshot reset, and backup review. Use these checks on the device after
+age-based references, preparation verification, snapshot upgrades, and backup review. Use these checks on the device after
 flashing the corresponding build.
 
 | Action | Expected result |
@@ -223,7 +220,7 @@ flashing the corresponding build.
 | Press Center once while Home is lit | A single entry is saved. The selected sound setting applies. Press Down during the prompt to open that entry. |
 | With duplicate protection and record sounds enabled, press Center again within a minute of saving | The count stays the same and the device plays two short descending notes. The wait remains visible until the Log Feed action returns. |
 | Enable a reminder and wait for the screen to turn off | The reminder sounds on time while the device is powered, the clock is set, and the volume is nonzero. Center acknowledges the alert. A separate press logs a feed. |
-| Upgrade an older build using the app image with a compatible layout | The first boot starts with empty records and default settings. The next boot keeps data saved by the new version. |
+| Update v0.2.0 using the app image with a compatible layout | Records and core settings remain available. If reminders used a custom plan, Settings prompts for an interval mode. |
 | Export and reimport the same backup | Existing entries are retained, and the device displays the new or uncertain entries it found. |
 
 [Development prompt and acceptance scope](feeding-assistant-prompt.md)

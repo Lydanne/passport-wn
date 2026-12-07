@@ -7,6 +7,7 @@ _Static_assert(sizeof(feeding_record_t) == 20 && offsetof(feeding_record_t, edit
                "NVS record layout");
 _Static_assert(sizeof(feeding_plan_t) == 36, "NVS plan layout");
 _Static_assert(sizeof(feeding_settings_t) == 16, "NVS settings layout");
+_Static_assert(offsetof(feeding_data_t, preparation_configured) == 239, "NVS preparation flag offset");
 _Static_assert(offsetof(feeding_data_t, birth) == 240, "NVS birth settings offset");
 _Static_assert(offsetof(feeding_data_t, records) == 256, "NVS record offset");
 _Static_assert(sizeof(feeding_data_t) == 20736, "NVS snapshot layout");
@@ -117,6 +118,8 @@ bool feeding_validate(const feeding_data_t *data)
         settings->enabled > 1 || settings->special > 1 || settings->dark > 1 ||
         settings->interval_min < FEEDING_MIN_INTERVAL || settings->interval_min > FEEDING_MAX_INTERVAL ||
         settings->reserved || settings->birth_defaults_set > 1 || settings->default_ml > FEEDING_MAX_ML ||
+        data->preparation_configured > 1 ||
+        (data->preparation_configured && data->plans[FEEDING_PREPARATION_SLOT].type != FEED_TYPE_POWDER) ||
         settings->pattern >= FEED_PATTERN_COUNT ||
         (settings->formula_type != FEED_TYPE_UNKNOWN && settings->formula_type != FEED_TYPE_POWDER &&
          settings->formula_type != FEED_TYPE_LIQUID)) {
@@ -177,7 +180,7 @@ feeding_age_t feeding_birth_age(feeding_birth_settings_t birth, bool clock_valid
     return age;
 }
 
-feeding_type_t feeding_plan_type(const feeding_settings_t *settings)
+feeding_type_t feeding_record_type(const feeding_settings_t *settings)
 {
     switch (settings->pattern) {
     case FEED_PATTERN_NURSING: return FEED_TYPE_NURSING;
@@ -188,46 +191,19 @@ feeding_type_t feeding_plan_type(const feeding_settings_t *settings)
     }
 }
 
-static const feeding_plan_t *matched_plan(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
-                                          feeding_type_t type, unsigned months, bool *ambiguous)
+bool feeding_uses_powder(const feeding_settings_t *settings)
 {
-    const feeding_plan_t *match = NULL;
-    for (unsigned i = 0; i < FEEDING_PLAN_SLOTS; ++i) {
-        const feeding_plan_t *plan = &plans[i];
-        if (plan->status == FEED_PLAN_EMPTY || plan->type != type ||
-            months < plan->from_month || months > plan->through_month) {
-            continue;
-        }
-        if (match || plan->status != FEED_PLAN_VERIFIED || !feeding_plan_valid(plan)) {
-            *ambiguous = true;
-            return NULL;
-        }
-        match = plan;
-    }
-    return match;
+    return settings->formula_type == FEED_TYPE_POWDER &&
+           (settings->pattern == FEED_PATTERN_FORMULA || settings->pattern == FEED_PATTERN_MIXED);
 }
 
-feeding_reference_t feeding_reference(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
-                                      const feeding_settings_t *settings, feeding_age_t age)
+bool feeding_preparation_applies(const feeding_plan_t *preparation,
+                                 const feeding_settings_t *settings, feeding_age_t age)
 {
-    feeding_reference_t result = {0};
-    if (settings->special || !age.known) {
-        return result;
-    }
-    feeding_type_t type = feeding_plan_type(settings);
-    if (type != FEED_TYPE_UNKNOWN) {
-        result.plan = matched_plan(plans, type, age.months, &result.ambiguous);
-        result.show_amount = result.plan && result.plan->max_ml;
-    }
-    if (settings->formula_type == FEED_TYPE_POWDER) {
-        bool ambiguous_product = false;
-        const feeding_plan_t *product = type == FEED_TYPE_POWDER ? result.plan
-            : matched_plan(plans, FEED_TYPE_POWDER, age.months, &ambiguous_product);
-        if (product && product->water_c) {
-            result.preparation = product;
-        }
-    }
-    return result;
+    return !settings->special && feeding_uses_powder(settings) && age.known &&
+           preparation->type == FEED_TYPE_POWDER && preparation->status == FEED_PLAN_VERIFIED &&
+           preparation->water_c && age.months >= preparation->from_month &&
+           age.months <= preparation->through_month && feeding_plan_valid(preparation);
 }
 
 feeding_guide_t feeding_guide(const feeding_settings_t *settings, feeding_age_t age)
@@ -294,45 +270,29 @@ feeding_amount_range_t feeding_general_amount_per_feed(feeding_guide_t guide)
     }
 }
 
-unsigned feeding_record_default_ml(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
-                                   const feeding_settings_t *settings, feeding_age_t age)
+unsigned feeding_record_default_ml(const feeding_settings_t *settings, feeding_age_t age)
 {
     if (settings->default_ml) {
         return settings->default_ml;
     }
-    if (feeding_plan_type(settings) < FEED_TYPE_EXPRESSED) {
+    if (settings->pattern != FEED_PATTERN_FORMULA || settings->formula_type == FEED_TYPE_UNKNOWN) {
         return 0;
-    }
-    feeding_reference_t reference = feeding_reference(plans, settings, age);
-    if (reference.ambiguous) {
-        return 0;
-    }
-    if (reference.show_amount) {
-        return reference.plan->min_ml;
     }
     return feeding_general_amount_per_feed(feeding_guide(settings, age)).min_ml;
 }
 
-unsigned feeding_interval_minutes(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
-                                  const feeding_settings_t *settings, feeding_birth_settings_t birth,
+unsigned feeding_interval_minutes(const feeding_settings_t *settings, feeding_birth_settings_t birth,
                                   bool clock_valid, uint32_t now)
 {
     if (birth.interval_mode == FEED_INTERVAL_MANUAL) {
         return settings->interval_min;
     }
+    if (birth.interval_mode != FEED_INTERVAL_AUTO_FORMULA || settings->special ||
+        settings->pattern != FEED_PATTERN_FORMULA || settings->formula_type == FEED_TYPE_UNKNOWN) {
+        return 0;
+    }
     feeding_age_t age = feeding_birth_age(birth, clock_valid, now);
-    if (!age.known || settings->special) {
-        return 0;
-    }
-    if (birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA && settings->pattern != FEED_PATTERN_FORMULA) {
-        return 0;
-    }
-    feeding_reference_t reference = feeding_reference(plans, settings, age);
-    if (reference.plan && reference.plan->interval_units) {
-        return reference.plan->interval_units * FEEDING_PLAN_INTERVAL_UNIT;
-    }
-    if (birth.interval_mode != FEED_INTERVAL_AUTO_FORMULA || reference.ambiguous ||
-        settings->formula_type == FEED_TYPE_UNKNOWN) {
+    if (!age.known) {
         return 0;
     }
     if (age.days < FORMULA_FIRST_DAYS) {
@@ -546,7 +506,7 @@ static uint32_t due_at(const feeding_data_t *data, uint32_t now)
     }
     // Ignore entries shifted into the future by a backward clock correction.
     const feeding_record_t *latest = feeding_latest_through(data, now);
-    unsigned minutes = feeding_interval_minutes(data->plans, &data->settings, data->birth, true, now);
+    unsigned minutes = feeding_interval_minutes(&data->settings, data->birth, true, now);
     uint32_t due = latest ? (minutes ? latest->stamp + minutes * 60u : 0) : data->settings.first_at;
     return movement_stamp_valid(due) ? due : 0;
 }

@@ -517,9 +517,9 @@ typedef struct {
 
 static const guide_copy_t guide_copy[] = {
     [FEED_GUIDE_UNSET] =
-        {"先填写出生日期和喂养方式", "按宝宝的饥饱信号喂", "待核对喂养方案", "CDC 饥饱信号"},
+        {"先填写出生日期和喂养方式", "按宝宝的饥饱信号喂", NULL, "CDC 饥饱信号"},
     [FEED_GUIDE_SPECIAL] =
-        {"特殊喂养 · 以儿科方案为准", "用量和间隔由儿科评估", "待核对喂养方案", NULL},
+        {"特殊喂养 · 以儿科方案为准", "用量和间隔由儿科评估", NULL, NULL},
     [FEED_GUIDE_NURSING_NEWBORN] =
         {"出生最初几周 · 亲喂", "通用 · 每天约 8–12 次", "按需亲喂，观察吞咽", "CDC 母乳喂养"},
     [FEED_GUIDE_NURSING_EARLY] =
@@ -559,7 +559,7 @@ static const guide_copy_t guide_copy[] = {
     [FEED_GUIDE_OUT_OF_RANGE] =
         {"已超出设备参考月龄", "按日常饮食习惯安排", "有疑问可咨询儿保", NULL},
     [FEED_GUIDE_MIXED] =
-        {"混合喂养", "按饥饱信号和个人方案", NULL, "CDC 饥饱信号"},
+        {"混合喂养", "按宝宝的饥饱信号喂", NULL, "CDC 饥饱信号"},
 };
 
 static void draw_reference_overview(const feeding_view_t *view)
@@ -572,31 +572,17 @@ static void draw_reference_overview(const feeding_view_t *view)
 
     block(s_screen, 13, 163, 214, 102, 12, highlight);
     center(18, 172, 204, &feeding_font_16, accent, guide->scope);
-    const feeding_plan_t *plan = view->reference.plan;
-    char frequency[32];
-    if (plan && plan->interval_units) {
-        snprintf(frequency, sizeof(frequency), "方案间隔 %u 分钟",
-                 plan->interval_units * FEEDING_PLAN_INTERVAL_UNIT);
-    }
-    center(18, 201, 204, &feeding_font_16, ink,
-           plan && plan->interval_units ? frequency : guide->frequency);
+    center(18, 201, 204, &feeding_font_16, ink, guide->frequency);
     const char *amount = guide->amount;
     char amount_text[48];
-    if (view->reference.show_amount) {
-        if (plan->min_ml == plan->max_ml) {
-            snprintf(amount_text, sizeof(amount_text), "方案每次 %u mL", plan->min_ml);
-        } else {
-            snprintf(amount_text, sizeof(amount_text), "方案每次 %u–%u mL", plan->min_ml, plan->max_ml);
-        }
+    feeding_amount_range_t range = feeding_general_amount_per_feed(view->guide);
+    if (range.max_ml) {
+        snprintf(amount_text, sizeof(amount_text), "通用 · 每次约 %u–%u mL", range.min_ml, range.max_ml);
         amount = amount_text;
-    } else {
-        feeding_amount_range_t range = feeding_general_amount_per_feed(view->guide);
-        if (range.max_ml) {
-            snprintf(amount_text, sizeof(amount_text), "通用 · 每次约 %u–%u mL", range.min_ml, range.max_ml);
-            amount = amount_text;
-        }
     }
-    center(18, 230, 204, &feeding_font_16, ink, amount ? amount : "每次量按已核对方案");
+    if (amount) {
+        center(18, 230, 204, &feeding_font_16, ink, amount);
+    }
 }
 
 static void draw_reference_notes(const feeding_view_t *view)
@@ -631,48 +617,27 @@ static void draw_reference_notes(const feeding_view_t *view)
     }
 }
 
-static void draw_reference_plan(const feeding_view_t *view)
+static void draw_reference_preparation(const feeding_view_t *view)
 {
-    const feeding_plan_t *plan = view->reference.plan;
-    const feeding_plan_t *preparation = view->reference.preparation;
+    const feeding_plan_t *preparation = view->preparation;
     char value[56];
     block(s_screen, 13, 84, 214, 67, 12, highlight);
-    small(25, 91, 186, accent, "已核对方案 · 每次奶量");
-    if (view->reference.show_amount) {
-        if (plan->min_ml == plan->max_ml) {
-            snprintf(value, sizeof(value), "%u mL", plan->min_ml);
-        } else {
-            snprintf(value, sizeof(value), "%u–%u mL", plan->min_ml, plan->max_ml);
-        }
-    } else if (plan) {
-        snprintf(value, sizeof(value), "未设每次量");
-    } else {
-        snprintf(value, sizeof(value), "待核对喂养方案");
+    small(25, 91, 186, accent, "冲调用水温度");
+    if (!preparation) {
+        text_at(s_screen, 25, 114, 193, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, "待核对");
+        small(18, 178, 204, ink, "按产品说明和指南核对");
+        small(18, 202, 204, muted, "设置 · 奶粉冲调");
+        return;
     }
+    snprintf(value, sizeof(value), "%u °C", preparation->water_c);
     text_at(s_screen, 25, 114, 193, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, value);
-    if (view->powdered) {
-        small(18, 157, 204, ink, "冲调用水温度");
-        if (preparation) {
-            snprintf(value, sizeof(value), "%u °C · %s", preparation->water_c, feeding_ui_basis(preparation->basis));
-            small(18, 178, 204, accent, value);
-            small(18, 199, 204, ink, "按说明配比，冷却后试温");
-        } else {
-            small(18, 178, 204, accent, "待核对产品冲调说明");
-        }
-    }
-    const feeding_plan_t *cited = preparation ? preparation : plan;
-    if (cited) {
-        movement_date_t checked = movement_date_decode(cited->checked_on);
-        lv_obj_t *source = small(18, 218, 205, ink, cited->reference);
-        lv_label_set_long_mode(source, LV_LABEL_LONG_WRAP);
-        snprintf(value, sizeof(value), "核对日期 %04d-%02d-%02d", checked.year, checked.month, checked.day);
-        small(18, 255, 205, muted, value);
-    } else if (view->special) {
-        small(18, 222, 205, ink, "请与儿科人员核对");
-    }
-    if (!cited && !view->special) {
-        small(18, 225, 204, muted, "菜单可录入已核对方案");
-    }
+    small(18, 157, 204, accent, feeding_ui_basis(preparation->basis));
+    small(18, 180, 204, ink, "按说明配比，冷却后试温");
+    lv_obj_t *source = small(18, 207, 205, ink, preparation->reference);
+    lv_label_set_long_mode(source, LV_LABEL_LONG_WRAP);
+    movement_date_t checked = movement_date_decode(preparation->checked_on);
+    snprintf(value, sizeof(value), "核对日期 %04d-%02d-%02d", checked.year, checked.month, checked.day);
+    small(18, 253, 205, muted, value);
 }
 
 static void draw_reference(const feeding_view_t *view)
@@ -680,7 +645,7 @@ static void draw_reference(const feeding_view_t *view)
     title(view);
     switch (view->reference_page) {
     case FEED_REF_OVERVIEW: draw_reference_overview(view); break;
-    case FEED_REF_PLAN: draw_reference_plan(view); break;
+    case FEED_REF_PREPARATION: draw_reference_preparation(view); break;
     case FEED_REF_NOTES: draw_reference_notes(view); break;
     default: break;
     }
