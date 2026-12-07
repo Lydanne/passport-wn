@@ -32,14 +32,19 @@ static void counts_and_details(void)
     feeding_record_t draft = *feeding_record_at(&data, 1);
     draft.ml = 120;
     draft.type = FEED_TYPE_EXPRESSED;
-    assert(feeding_update(&data, 1, draft));
+    uint32_t edited = stamp(7, 1, 30);
+    assert(feeding_update(&data, 1, draft, edited));
+    assert(feeding_record_at(&data, 1)->edited_at == edited + 1);
+    assert(feeding_update(&data, 1, draft, edited + 60));
+    assert(feeding_record_at(&data, 1)->edited_at == edited + 1);
     assert(feeding_latest(&data)->stamp == stamp(7, 1, 0));
     feeding_week(&data, day, week);
     assert(week[6].count == 2 && week[6].total_ml == 120 && week[6].known_count == 1);
 
     // A correction across midnight moves the count and the amount.
     draft.stamp = stamp(6, 23, 42);
-    assert(feeding_update(&data, 1, draft));
+    assert(feeding_update(&data, 1, draft, edited + 60));
+    assert(feeding_record_at(&data, 1)->edited_at == edited + 61);
     feeding_week(&data, day, week);
     assert(week[5].count == 2 && week[5].total_ml == 120 && week[6].count == 1);
     assert(feeding_undo(&data));
@@ -168,9 +173,22 @@ static void reminders(void)
     assert(!alarm.armed && feeding_alarm_check(&alarm, restored.settings.first_at + 1) == FEED_ALARM_DUE);
 }
 
-static feeding_reference_t manual_reference(const feeding_data_t *data)
+static uint32_t midnight(int year, int month, int day)
 {
-    return feeding_reference(data->plans, &data->settings, feeding_age(&data->settings, data->birth, false, 0));
+    uint32_t value;
+    assert(movement_date_encode((movement_date_t){year, month, day, 0, 0, 0}, &value));
+    return value;
+}
+
+static feeding_age_t age_in_month(unsigned month)
+{
+    feeding_birth_settings_t birth = {.birth_day = midnight(2024, 1, 1) / MOVEMENT_DAY + 1};
+    return feeding_birth_age(birth, true, midnight(2024 + month / 12, month % 12 + 1, 4));
+}
+
+static feeding_reference_t reference_for_month(const feeding_data_t *data, unsigned month)
+{
+    return feeding_reference(data->plans, &data->settings, age_in_month(month));
 }
 
 static void references(void)
@@ -192,46 +210,38 @@ static void references(void)
     data.plans[0] = age_0;
     data.plans[1] = age_6;
     assert(feeding_validate(&data));
-    assert(!manual_reference(&data).plan); // Age unset.
-    data.settings.month = 5;
-    feeding_reference_t ref = manual_reference(&data);
+    assert(!feeding_reference(data.plans, &data.settings, (feeding_age_t){0}).plan);
+    feeding_reference_t ref = reference_for_month(&data, 5);
     assert(ref.show_amount && ref.preparation && ref.plan->min_ml == 90);
-    data.settings.month = 6;
-    ref = manual_reference(&data);
+    ref = reference_for_month(&data, 6);
     assert(ref.show_amount && ref.preparation && ref.plan->min_ml == 120);
     data.settings.special = 1;
-    assert(!manual_reference(&data).plan);
+    assert(!reference_for_month(&data, 6).plan);
     data.settings.special = 0;
     data.plans[1].reference[0] = '\0';
-    assert(!manual_reference(&data).plan && !feeding_validate(&data));
+    assert(!reference_for_month(&data, 6).plan && !feeding_validate(&data));
     data.plans[1] = age_6;
     data.plans[1].water_c = 69; // Product label conflicts with the selected guideline.
-    assert(!manual_reference(&data).plan);
+    assert(!reference_for_month(&data, 6).plan);
     data.plans[1].status = FEED_PLAN_CONFLICT;
-    assert(!manual_reference(&data).plan && feeding_validate(&data));
+    assert(!reference_for_month(&data, 6).plan && feeding_validate(&data));
     data.plans[1] = age_6;
     data.plans[0].through_month = 6; // Ambiguous overlap.
-    assert(!manual_reference(&data).plan);
+    assert(!reference_for_month(&data, 6).plan);
     data.plans[0] = age_0;
     data.plans[0].basis = FEED_BASIS_CDC;
     assert(!feeding_plan_valid(&data.plans[0]));
     data.plans[0] = age_0;
     data.plans[1].water_c = 0;
-    ref = manual_reference(&data);
+    ref = reference_for_month(&data, 6);
     assert(ref.show_amount && !ref.preparation);
     data.settings.pattern = FEED_PATTERN_EXPRESSED;
     data.settings.formula_type = FEED_TYPE_UNKNOWN;
-    assert(!manual_reference(&data).plan);
+    assert(!reference_for_month(&data, 6).plan);
     data.plans[1].type = FEED_TYPE_EXPRESSED;
-    ref = manual_reference(&data);
+    ref = reference_for_month(&data, 6);
     assert(ref.show_amount && !ref.preparation);
-    data.settings.month = 12;
-    assert(!manual_reference(&data).plan);
-}
-
-static feeding_guide_t manual_guide(const feeding_data_t *data)
-{
-    return feeding_guide(&data->settings, feeding_age(&data->settings, data->birth, false, 0));
+    assert(!reference_for_month(&data, 12).plan);
 }
 
 static void educational_guide(void)
@@ -245,42 +255,25 @@ static void educational_guide(void)
     data.record_silent = 2;
     assert(!feeding_validate(&data));
 
-    assert(manual_guide(&data) == FEED_GUIDE_UNSET);
-    settings->month = 0;
-    assert(manual_guide(&data) == FEED_GUIDE_UNSET);
+    assert(feeding_guide(settings, (feeding_age_t){0}) == FEED_GUIDE_UNSET);
+    assert(feeding_guide(settings, age_in_month(0)) == FEED_GUIDE_UNSET);
     settings->pattern = FEED_PATTERN_FORMULA;
     settings->formula_type = FEED_TYPE_POWDER;
-    assert(manual_guide(&data) == FEED_GUIDE_FORMULA_FIRST_MONTH);
-    settings->month = 1;
-    assert(manual_guide(&data) == FEED_GUIDE_FORMULA_MONTH_ONE);
-    settings->month = 2;
-    assert(manual_guide(&data) == FEED_GUIDE_FORMULA_EARLY);
-    settings->month = 3;
-    assert(manual_guide(&data) == FEED_GUIDE_MILK_THREE);
-    settings->month = 6;
-    assert(manual_guide(&data) == FEED_GUIDE_MILK_SIX);
-    settings->month = 7;
-    assert(manual_guide(&data) == FEED_GUIDE_COMPLEMENTARY);
-    settings->month = 8;
-    assert(manual_guide(&data) == FEED_GUIDE_MILK_EIGHT);
-    settings->month = 24;
-    assert(manual_guide(&data) == FEED_GUIDE_MILK_EIGHTEEN_OR_TWENTY_FOUR);
-    settings->month = 25;
-    assert(manual_guide(&data) == FEED_GUIDE_TODDLER);
+    assert(feeding_guide(settings, age_in_month(0)) == FEED_GUIDE_FORMULA_FIRST_MONTH);
+    assert(feeding_guide(settings, age_in_month(1)) == FEED_GUIDE_FORMULA_MONTH_ONE);
+    assert(feeding_guide(settings, age_in_month(2)) == FEED_GUIDE_FORMULA_EARLY);
+    assert(feeding_guide(settings, age_in_month(3)) == FEED_GUIDE_MILK_THREE);
+    assert(feeding_guide(settings, age_in_month(6)) == FEED_GUIDE_MILK_SIX);
+    assert(feeding_guide(settings, age_in_month(7)) == FEED_GUIDE_COMPLEMENTARY);
+    assert(feeding_guide(settings, age_in_month(8)) == FEED_GUIDE_MILK_EIGHT);
+    assert(feeding_guide(settings, age_in_month(24)) == FEED_GUIDE_MILK_EIGHTEEN_OR_TWENTY_FOUR);
+    assert(feeding_guide(settings, age_in_month(25)) == FEED_GUIDE_TODDLER);
     settings->pattern = FEED_PATTERN_EXPRESSED;
-    settings->month = 3;
-    assert(manual_guide(&data) == FEED_GUIDE_BOTTLED);
+    assert(feeding_guide(settings, age_in_month(3)) == FEED_GUIDE_BOTTLED);
     settings->pattern = FEED_PATTERN_NURSING;
-    assert(manual_guide(&data) == FEED_GUIDE_NURSING_EARLY);
+    assert(feeding_guide(settings, age_in_month(3)) == FEED_GUIDE_NURSING_EARLY);
     settings->special = 1;
-    assert(manual_guide(&data) == FEED_GUIDE_SPECIAL);
-}
-
-static uint32_t midnight(int year, int month, int day)
-{
-    uint32_t value;
-    assert(movement_date_encode((movement_date_t){year, month, day, 0, 0, 0}, &value));
-    return value;
+    assert(feeding_guide(settings, age_in_month(3)) == FEED_GUIDE_SPECIAL);
 }
 
 static void automatic_age_and_interval(void)
@@ -290,25 +283,25 @@ static void automatic_age_and_interval(void)
     uint32_t birth = midnight(2024, 1, 31);
     uint32_t month_one = midnight(2024, 2, 29);
     uint32_t month_six = midnight(2024, 7, 31);
-    data.birth = (feeding_birth_settings_t){birth / MOVEMENT_DAY + 1, true, FEED_INTERVAL_AUTO_FORMULA};
-    data.settings.month = 8;
+    data.birth = (feeding_birth_settings_t){.birth_day = birth / MOVEMENT_DAY + 1,
+                                           .interval_mode = FEED_INTERVAL_AUTO_FORMULA};
     data.settings.pattern = FEED_PATTERN_FORMULA;
     data.settings.formula_type = FEED_TYPE_POWDER;
-    feeding_age_t age = feeding_age(&data.settings, data.birth, true, birth);
-    assert(age.known && age.from_birth && age.months == 0 && age.days == 0);
-    assert(feeding_guide(&data.settings, age) == FEED_GUIDE_FORMULA_NEWBORN);
-    age = feeding_age(&data.settings, data.birth, true, birth + 3 * MOVEMENT_DAY);
+    feeding_age_t age = feeding_birth_age(data.birth, true, birth);
+    assert(age.known && !age.time_known && age.months == 0 && age.days == 0);
+    assert(feeding_guide(&data.settings, age) == FEED_GUIDE_FORMULA_FIRST_MONTH);
+    age = feeding_birth_age(data.birth, true, birth + 3 * MOVEMENT_DAY);
     assert(age.months == 0 && age.days == 3);
     assert(feeding_guide(&data.settings, age) == FEED_GUIDE_FORMULA_FIRST_MONTH);
-    assert(!feeding_birth_age(0, true, birth).known);
-    assert(!feeding_birth_age(data.birth.birth_day, true, birth - 1).known);
-    assert(!feeding_age(&data.settings, data.birth, false, month_one).known);
-    assert(feeding_birth_age(data.birth.birth_day, true, month_one - 1).months == 0);
-    age = feeding_birth_age(data.birth.birth_day, true, month_one);
+    assert(!feeding_birth_age((feeding_birth_settings_t){0}, true, birth).known);
+    assert(!feeding_birth_age(data.birth, true, birth - 1).known);
+    assert(!feeding_birth_age(data.birth, false, month_one).known);
+    assert(feeding_birth_age(data.birth, true, month_one - 1).months == 0);
+    age = feeding_birth_age(data.birth, true, month_one);
     assert(age.months == 1 && age.days == 29);
-    uint16_t non_leap_birth = midnight(2025, 1, 31) / MOVEMENT_DAY + 1;
+    feeding_birth_settings_t non_leap_birth = {.birth_day = midnight(2025, 1, 31) / MOVEMENT_DAY + 1};
     assert(feeding_birth_age(non_leap_birth, true, midnight(2025, 2, 28)).months == 1);
-    age = feeding_birth_age(data.birth.birth_day, true, midnight(2028, 1, 31));
+    age = feeding_birth_age(data.birth, true, midnight(2028, 1, 31));
     assert(feeding_guide(&data.settings, age) == FEED_GUIDE_OUT_OF_RANGE);
 
     assert(feeding_interval_minutes(data.plans, &data.settings, data.birth, false, birth) == 0);
@@ -331,8 +324,6 @@ static void automatic_age_and_interval(void)
     assert(feeding_validate(&data));
     assert(feeding_interval_minutes(data.plans, &data.settings, data.birth, true, month_one) == 210);
     data.birth.interval_mode = FEED_INTERVAL_AUTO_PLAN;
-    data.birth.age_automatic = false;
-    assert(feeding_age(&data.settings, data.birth, true, month_one).months == 8);
     assert(feeding_interval_minutes(data.plans, &data.settings, data.birth, true, month_one) == 210);
     data.birth.interval_mode = FEED_INTERVAL_AUTO_FORMULA;
     data.plans[0].status = FEED_PLAN_PENDING;
@@ -340,39 +331,122 @@ static void automatic_age_and_interval(void)
     data.birth.interval_mode = FEED_INTERVAL_MANUAL;
     data.settings.interval_min = 150;
     assert(feeding_interval_minutes(data.plans, &data.settings, data.birth, true, month_one) == 150);
+
+    data.birth = non_leap_birth;
+    data.birth.birth_minute = 18 * 60 + 31;
+    uint32_t anniversary = midnight(2025, 2, 28) + 18 * MOVEMENT_HOUR + 30 * 60;
+    assert(feeding_birth_age(data.birth, true, anniversary - 1).months == 0);
+    assert(feeding_birth_age(data.birth, true, anniversary).months == 1);
 }
 
 static void mixed_feeding_reference(void)
 {
     feeding_data_t data;
     feeding_defaults(&data);
-    data.settings.month = 2;
+    uint32_t birth = midnight(2024, 1, 1);
+    uint32_t now = midnight(2024, 3, 1);
+    data.birth = (feeding_birth_settings_t){.birth_day = birth / MOVEMENT_DAY + 1,
+                                           .interval_mode = FEED_INTERVAL_AUTO_FORMULA};
+    feeding_age_t age = feeding_birth_age(data.birth, true, now);
     data.settings.formula_type = FEED_TYPE_POWDER;
     data.plans[0] = (feeding_plan_t){
         .from_month = 2, .through_month = 5, .type = FEED_TYPE_POWDER, .status = FEED_PLAN_VERIFIED,
         .min_ml = 90, .max_ml = 120, .water_c = 70, .basis = FEED_BASIS_WHO, .reference = "POWDER-A",
     };
-    assert(manual_guide(&data) == FEED_GUIDE_UNSET);
-    feeding_reference_t ref = manual_reference(&data);
+    assert(feeding_guide(&data.settings, age) == FEED_GUIDE_UNSET);
+    feeding_reference_t ref = feeding_reference(data.plans, &data.settings, age);
     assert(!ref.plan && !ref.show_amount && ref.preparation == &data.plans[0]);
     data.settings.pattern = FEED_PATTERN_MIXED;
     data.plans[1] = (feeding_plan_t){
         .from_month = 2, .through_month = 5, .type = FEED_TYPE_MIXED, .status = FEED_PLAN_VERIFIED,
         .interval_units = 42, .reference = "MIXED-A",
     };
-    assert(manual_guide(&data) == FEED_GUIDE_MIXED);
-    ref = manual_reference(&data);
+    assert(feeding_guide(&data.settings, age) == FEED_GUIDE_MIXED);
+    ref = feeding_reference(data.plans, &data.settings, age);
     assert(ref.plan == &data.plans[1] && !ref.show_amount && ref.preparation == &data.plans[0]);
-    uint32_t birth = midnight(2024, 1, 1);
-    uint32_t now = midnight(2024, 3, 1);
-    data.birth = (feeding_birth_settings_t){birth / MOVEMENT_DAY + 1, true, FEED_INTERVAL_AUTO_FORMULA};
     assert(feeding_validate(&data));
     assert(!feeding_interval_minutes(data.plans, &data.settings, data.birth, true, now));
     data.birth.interval_mode = FEED_INTERVAL_AUTO_PLAN;
     assert(feeding_interval_minutes(data.plans, &data.settings, data.birth, true, now) == 210);
     data.plans[0].status = FEED_PLAN_CONFLICT;
-    ref = feeding_reference(data.plans, &data.settings, feeding_age(&data.settings, data.birth, true, now));
+    ref = feeding_reference(data.plans, &data.settings, age);
     assert(ref.plan == &data.plans[1] && !ref.preparation);
+}
+
+static void record_defaults(void)
+{
+    feeding_data_t data;
+    feeding_defaults(&data);
+    uint32_t first_date = midnight(2024, 1, 1);
+    uint16_t birth_day = first_date / MOVEMENT_DAY + 1;
+    feeding_apply_birth_defaults(&data.settings, 0);
+    assert(!data.settings.birth_defaults_set && data.settings.pattern == FEED_PATTERN_UNKNOWN);
+    feeding_apply_birth_defaults(&data.settings, birth_day);
+    assert(data.settings.birth_defaults_set && data.settings.pattern == FEED_PATTERN_FORMULA);
+    assert(data.settings.formula_type == FEED_TYPE_POWDER);
+
+    feeding_birth_settings_t date_only = {.birth_day = birth_day};
+    feeding_age_t date_only_age = feeding_birth_age(date_only, true, first_date);
+    assert(feeding_record_default_ml(data.plans, &data.settings, date_only_age) == 0);
+    data.birth = (feeding_birth_settings_t){
+        .birth_day = birth_day, .birth_minute = 23 * 60 + 16, .interval_mode = FEED_INTERVAL_AUTO_FORMULA,
+    };
+    uint32_t born = first_date + 23 * MOVEMENT_HOUR + 15 * 60;
+    assert(feeding_validate(&data) && feeding_birth_stamp(data.birth) == born);
+    assert(!feeding_birth_age(data.birth, true, born - 1).known);
+    feeding_age_t first_day = feeding_birth_age(data.birth, true, first_date + MOVEMENT_DAY);
+    assert(first_day.known && first_day.time_known && first_day.days == 0 && first_day.minutes == 45);
+    const unsigned expected[][2] = {{5, 10}, {10, 20}, {20, 30}, {40, 70},
+                                    {40, 70}, {40, 70}, {40, 70}, {0, 0}};
+    for (unsigned day = 0; day < sizeof(expected) / sizeof(expected[0]); ++day) {
+        uint32_t boundary = born + day * MOVEMENT_DAY;
+        feeding_age_t age = feeding_birth_age(data.birth, true, boundary);
+        assert(age.days == day && age.minutes == day * (MOVEMENT_DAY / 60));
+        feeding_amount_range_t range = feeding_general_amount_per_feed(feeding_guide(&data.settings, age));
+        assert(range.min_ml == expected[day][0] && range.max_ml == expected[day][1]);
+        assert(feeding_record_default_ml(data.plans, &data.settings, age) == range.min_ml);
+        if (day) {
+            age = feeding_birth_age(data.birth, true, boundary - 1);
+            assert(age.days == day - 1);
+            assert(feeding_record_default_ml(data.plans, &data.settings, age) == expected[day - 1][0]);
+        }
+    }
+    assert(feeding_interval_minutes(data.plans, &data.settings, data.birth, true, born + 3 * MOVEMENT_DAY - 1) == 120);
+    assert(feeding_interval_minutes(data.plans, &data.settings, data.birth, true, born + 3 * MOVEMENT_DAY) == 0);
+    data.settings.pattern = FEED_PATTERN_NURSING;
+    assert(!feeding_general_amount_per_feed(feeding_guide(&data.settings, first_day)).max_ml);
+    data.settings.pattern = FEED_PATTERN_FORMULA;
+    assert(feeding_record_default_ml(data.plans, &data.settings, age_in_month(0)) == 0);
+    assert(feeding_record_default_ml(data.plans, &data.settings, age_in_month(1)) == 90);
+    assert(feeding_record_default_ml(data.plans, &data.settings, age_in_month(6)) == 0);
+
+    data.plans[0] = (feeding_plan_t){
+        .from_month = 1, .through_month = 3, .type = FEED_TYPE_POWDER, .status = FEED_PLAN_VERIFIED,
+        .min_ml = 95, .max_ml = 120, .reference = "TEST-PLAN",
+    };
+    assert(feeding_record_default_ml(data.plans, &data.settings, age_in_month(1)) == 95);
+    data.plans[0].status = FEED_PLAN_PENDING;
+    assert(feeding_record_default_ml(data.plans, &data.settings, age_in_month(1)) == 0);
+    data.settings.special = 1;
+    assert(feeding_record_default_ml(data.plans, &data.settings, first_day) == 0);
+    data.settings.default_ml = 105;
+    assert(feeding_record_default_ml(data.plans, &data.settings, age_in_month(1)) == 105);
+    data.settings.pattern = FEED_PATTERN_NURSING;
+    feeding_apply_birth_defaults(&data.settings, birth_day + 1);
+    assert(data.settings.pattern == FEED_PATTERN_NURSING);
+    assert(feeding_record_default_ml(data.plans, &data.settings, (feeding_age_t){0}) == 105);
+    data.settings.default_ml = 0;
+    assert(feeding_record_default_ml(data.plans, &data.settings, age_in_month(1)) == 0);
+
+    feeding_defaults(&data);
+    data.settings.pattern = FEED_PATTERN_MIXED;
+    data.settings.formula_type = FEED_TYPE_LIQUID;
+    feeding_apply_birth_defaults(&data.settings, birth_day);
+    assert(data.settings.pattern == FEED_PATTERN_MIXED && data.settings.formula_type == FEED_TYPE_LIQUID);
+    data.birth.birth_minute = 1;
+    assert(!feeding_validate(&data));
+    data.birth.birth_day = UINT16_MAX;
+    assert(!feeding_validate(&data));
 }
 
 int main(void)
@@ -385,5 +459,6 @@ int main(void)
     educational_guide();
     automatic_age_and_interval();
     mixed_feeding_reference();
+    record_defaults();
     puts("Feeding model tests passed");
 }

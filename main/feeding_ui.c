@@ -12,15 +12,18 @@ LV_IMAGE_DECLARE(feeding_plum);
 typedef struct {
     uint32_t paper, sheet, highlight, gold, bar, grid, accent, ink, muted;
     uint32_t home_timer, home_action, home_alarm;
+    uint32_t unedited_mark, edited_mark;
 } feeding_palette_t;
 
 static const feeding_palette_t light_palette = {
     0xfffbef, 0xfffdfc, 0xffefa8, 0xffd324, 0xe6bf51, 0xe9ddb1, 0x78520c, 0x382334, 0x715664,
     0xfff3cc, 0xffdf6b, 0xffe494,
+    0xb17c00, 0x287a46,
 };
 static const feeding_palette_t dark_palette = {
     0x1b1714, 0x272019, 0x483517, 0xffd324, 0xb78c41, 0x493c34, 0xffdb67, 0xfff3d0, 0xc9b7a6,
     0x332819, 0x554019, 0x594421,
+    0xffd45e, 0x67d98d,
 };
 static const feeding_palette_t *s_palette;
 
@@ -37,7 +40,7 @@ static const feeding_palette_t *s_palette;
 static lv_obj_t *s_screen, *s_overlay;
 static lv_font_t s_countdown_font;
 static struct {
-    lv_obj_t *today_label, *today_count, *date, *battery;
+    lv_obj_t *today_label, *today_count, *birth_age, *date, *battery;
     lv_obj_t *reminder_card, *reminder_label, *reminder_time, *reminder_value, *reminder_detail;
     lv_obj_t *countdown, *seconds, *progress;
     lv_obj_t *last_time, *last_elapsed, *last_amount;
@@ -140,10 +143,11 @@ static bool countdown_glyph(const lv_font_t *font, lv_font_glyph_dsc_t *glyph,
 
 static void build_home(void)
 {
-    s_home.today_label = small(20, 23, 34, muted, "");
-    s_home.today_count = text_at(s_screen, 58, 16, 84, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, "");
+    s_home.today_label = small(20, 15, 34, muted, "");
+    s_home.today_count = text_at(s_screen, 58, 8, 84, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, "");
+    s_home.birth_age = small(20, 33, 114, muted, "");
     s_home.battery = text_at(s_screen, 141, 14, 79, &lv_font_montserrat_14, ink, LV_TEXT_ALIGN_RIGHT, "");
-    s_home.date = text_at(s_screen, 134, 31, 86, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "");
+    s_home.date = text_at(s_screen, 134, 33, 86, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "");
 
     s_home.reminder_card = block(s_screen, 14, 56, 212, 118, 16, sheet);
     s_home.reminder_label = text_at(s_home.reminder_card, 14, 11, 92, &feeding_font_16,
@@ -219,10 +223,23 @@ static void home_timestamp(char *buffer, size_t size, uint32_t stamp, const feed
 
 static void draw_home_header(const feeding_view_t *view)
 {
-    char date[32], battery[16] = "", today[20] = "";
+    char date[32], battery[16] = "", today[20] = "", age[32] = "";
     bool show_today = view->clock_ready && view->storage_ready;
     if (show_today) {
         snprintf(today, sizeof(today), "%u 次", view->today_count);
+    }
+    if (view->birth_age.known) {
+        if (view->birth_age.months) {
+            snprintf(age, sizeof(age), "宝宝 %u月龄", view->birth_age.months);
+        } else if (view->birth_age.time_known && !view->birth_age.days) {
+            if (view->birth_age.minutes < 60) {
+                snprintf(age, sizeof(age), "宝宝 %u分钟", view->birth_age.minutes);
+            } else {
+                snprintf(age, sizeof(age), "宝宝 %u小时", view->birth_age.minutes / 60);
+            }
+        } else {
+            snprintf(age, sizeof(age), "宝宝 %u日龄", view->birth_age.days);
+        }
     }
     if (view->clock_ready) {
         movement_date_t now = movement_date_decode(view->now);
@@ -240,6 +257,7 @@ static void draw_home_header(const feeding_view_t *view)
     }
     set_text(s_home.today_label, show_today ? "今日" : "");
     set_text(s_home.today_count, today);
+    set_text(s_home.birth_age, age);
     set_text(s_home.date, date);
     set_text(s_home.battery, battery);
 }
@@ -384,7 +402,7 @@ static void draw_home(const feeding_view_t *view)
     lv_obj_set_flag(s_home.attention_hint, LV_OBJ_FLAG_HIDDEN, !view->attention);
     set_text(s_home.feedback, feedback);
     set_text(s_home.action, action);
-    set_text(s_home.down, view->quick_fill ? "↓ 补填" : "↓ 今日");
+    set_text(s_home.down, view->quick_fill ? "↓ 明细" : "↓ 今日");
 }
 
 static void draw_list(const feeding_view_t *view)
@@ -397,7 +415,10 @@ static void draw_list(const feeding_view_t *view)
         int y = 82 + 45 * row;
         bool active = index == view->focus;
         block(s_screen, 13, y, 214, 40, 10, active ? highlight : sheet);
-        if (active && view->editing) {
+        if (entry->status != FEED_ROW_NO_STATUS) {
+            uint32_t color = entry->status == FEED_ROW_EDITED ? s_palette->edited_mark : s_palette->unedited_mark;
+            block(s_screen, 17, y + 10, 6, 6, 3, color);
+        } else if (active && view->editing) {
             block(s_screen, 18, y + 8, 4, 24, 2, gold);
         }
         small(27, y + 4, 184, ink, entry->name);
@@ -496,7 +517,7 @@ typedef struct {
 
 static const guide_copy_t guide_copy[] = {
     [FEED_GUIDE_UNSET] =
-        {"先填写月龄和喂养方式", "按宝宝的饥饱信号喂", "待核对喂养方案", "CDC 饥饱信号"},
+        {"先填写出生日期和喂养方式", "按宝宝的饥饱信号喂", "待核对喂养方案", "CDC 饥饱信号"},
     [FEED_GUIDE_SPECIAL] =
         {"特殊喂养 · 以儿科方案为准", "用量和间隔由儿科评估", "待核对喂养方案", NULL},
     [FEED_GUIDE_NURSING_NEWBORN] =
@@ -507,10 +528,16 @@ static const guide_copy_t guide_copy[] = {
         {"亲喂 · 结合辅食", "继续按需哺乳", "留意饥饱和生长趋势", "CDC 母乳喂养"},
     [FEED_GUIDE_BOTTLED] =
         {"瓶喂母乳 · 顺应喂养", "见到饥饿信号就喂", NULL, "CDC 奶瓶喂养"},
-    [FEED_GUIDE_FORMULA_NEWBORN] =
-        {"仅出生头几天 · 纯配方", "通用 · 可先每 2–3 小时", "通用 · 每次约 30–60 mL", "CDC 配方奶喂养"},
+    [FEED_GUIDE_FORMULA_FIRST_DAY] =
+        {"未满 24 小时 · 纯配方", "按饥饱信号调整", NULL, "Westmead 医院"},
+    [FEED_GUIDE_FORMULA_SECOND_DAY] =
+        {"出生第 2 天 · 纯配方", "按饥饱信号调整", NULL, "Westmead 医院"},
+    [FEED_GUIDE_FORMULA_THIRD_DAY] =
+        {"出生第 3 天 · 纯配方", "按饥饱信号调整", NULL, "Westmead 医院"},
+    [FEED_GUIDE_FORMULA_FIRST_WEEK] =
+        {"出生第 4–7 天 · 纯配方", "按饥饱信号调整", NULL, "Westmead 医院"},
     [FEED_GUIDE_FORMULA_MONTH_ONE] =
-        {"约满月 · 纯配方", "通用 · 约每 3–4 小时", "通用 · 每次约 90–120 mL", "美国儿科学会 AAP"},
+        {"约满月 · 纯配方", "通用 · 约每 3–4 小时", NULL, "美国儿科学会 AAP"},
     [FEED_GUIDE_MILK_THREE] =
         {"奶量合计 · 月龄评估", "间隔随饥饿信号调整", "通用 · 全天约 800–900 mL", "国家卫健委评估指南"},
     [FEED_GUIDE_FORMULA_EARLY] =
@@ -562,6 +589,12 @@ static void draw_reference_overview(const feeding_view_t *view)
             snprintf(amount_text, sizeof(amount_text), "方案每次 %u–%u mL", plan->min_ml, plan->max_ml);
         }
         amount = amount_text;
+    } else {
+        feeding_amount_range_t range = feeding_general_amount_per_feed(view->guide);
+        if (range.max_ml) {
+            snprintf(amount_text, sizeof(amount_text), "通用 · 每次约 %u–%u mL", range.min_ml, range.max_ml);
+            amount = amount_text;
+        }
     }
     center(18, 230, 204, &feeding_font_16, ink, amount ? amount : "每次量按已核对方案");
 }

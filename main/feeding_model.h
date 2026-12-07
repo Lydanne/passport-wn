@@ -3,12 +3,11 @@
 #include "movement_log.h"
 
 enum {
-    FEEDING_VERSION = 3,
+    FEEDING_VERSION = 5,
     FEEDING_CAPACITY = 1024,
     FEEDING_PLAN_SLOTS = 4,
     FEEDING_SOURCE_CHARS = 20,
     FEEDING_SETTLED_SLOTS = 16,
-    FEEDING_AGE_UNKNOWN = 255,
     FEEDING_MAX_AGE = 36,
     FEEDING_MAX_ML = 999,
     FEEDING_RECORD_COOLDOWN = 60,
@@ -19,8 +18,7 @@ enum {
 
 typedef enum {
     FEED_TYPE_UNKNOWN, FEED_TYPE_NURSING, FEED_TYPE_EXPRESSED,
-    FEED_TYPE_POWDER, FEED_TYPE_LIQUID, FEED_TYPE_COUNT,
-    FEED_TYPE_MIXED = FEED_TYPE_COUNT, FEED_PLAN_TYPE_COUNT,
+    FEED_TYPE_POWDER, FEED_TYPE_LIQUID, FEED_TYPE_MIXED, FEED_TYPE_COUNT,
 } feeding_type_t;
 
 typedef enum {
@@ -37,12 +35,14 @@ typedef enum {
     FEED_BASIS_NONE, FEED_BASIS_WHO, FEED_BASIS_CDC, FEED_BASIS_CHINA, FEED_BASIS_COUNT,
 } feeding_basis_t;
 
-typedef struct {
+// Keep the timestamp without adding padding to each stored record.
+typedef struct __attribute__((packed, aligned(4))) {
     uint32_t stamp;
     uint16_t ml; // Zero means the amount is unknown.
     uint8_t type;
     uint8_t reserved;
     uint64_t id;
+    uint32_t edited_at; // Local timestamp plus one. Zero means no recorded manual edit.
 } feeding_record_t;
 
 typedef struct {
@@ -58,8 +58,8 @@ typedef struct {
 typedef struct {
     uint32_t first_at;
     uint16_t interval_min;
-    uint8_t enabled, volume, month, formula_type, special, dark, pattern;
-    uint8_t reserved[3];
+    uint16_t default_ml; // Zero uses the applicable single-feed reference.
+    uint8_t enabled, volume, formula_type, special, dark, pattern, birth_defaults_set, reserved;
 } feeding_settings_t;
 
 typedef enum {
@@ -69,7 +69,8 @@ typedef enum {
 
 typedef struct {
     uint16_t birth_day; // Local day index plus one. Zero means unset.
-    uint8_t age_automatic, interval_mode;
+    uint16_t birth_minute; // Local minute of day plus one. Zero means only the date is known.
+    uint16_t interval_mode;
 } feeding_birth_settings_t;
 
 typedef struct {
@@ -80,7 +81,7 @@ typedef struct {
     uint32_t settled[FEEDING_SETTLED_SLOTS];
     uint16_t count, head;
     uint8_t next_settled;
-    uint8_t record_silent; // A previously reserved zero byte keeps older snapshots audible by default.
+    uint8_t record_silent;
     uint8_t record_guard_disabled; // Zero keeps protection enabled for older snapshots.
     uint8_t reserved;
     feeding_birth_settings_t birth;
@@ -89,8 +90,8 @@ typedef struct {
 } feeding_data_t;
 
 typedef struct {
-    unsigned months, days;
-    bool known, from_birth;
+    unsigned months, days, minutes;
+    bool known, time_known;
 } feeding_age_t;
 
 typedef struct {
@@ -112,11 +113,16 @@ typedef struct {
 typedef enum {
     FEED_GUIDE_UNSET, FEED_GUIDE_SPECIAL, FEED_GUIDE_NURSING_NEWBORN,
     FEED_GUIDE_NURSING_EARLY, FEED_GUIDE_NURSING_LATER, FEED_GUIDE_BOTTLED,
-    FEED_GUIDE_FORMULA_NEWBORN, FEED_GUIDE_FORMULA_MONTH_ONE, FEED_GUIDE_MILK_THREE, FEED_GUIDE_FORMULA_EARLY,
+    FEED_GUIDE_FORMULA_FIRST_DAY, FEED_GUIDE_FORMULA_SECOND_DAY, FEED_GUIDE_FORMULA_THIRD_DAY,
+    FEED_GUIDE_FORMULA_FIRST_WEEK, FEED_GUIDE_FORMULA_MONTH_ONE, FEED_GUIDE_MILK_THREE, FEED_GUIDE_FORMULA_EARLY,
     FEED_GUIDE_MILK_SIX, FEED_GUIDE_MILK_EIGHT, FEED_GUIDE_MILK_TWELVE,
     FEED_GUIDE_MILK_EIGHTEEN_OR_TWENTY_FOUR, FEED_GUIDE_COMPLEMENTARY, FEED_GUIDE_TODDLER,
     FEED_GUIDE_FORMULA_FIRST_MONTH, FEED_GUIDE_OUT_OF_RANGE, FEED_GUIDE_MIXED,
 } feeding_guide_t;
+
+typedef struct {
+    unsigned min_ml, max_ml;
+} feeding_amount_range_t;
 
 typedef struct {
     uint32_t due;
@@ -129,16 +135,20 @@ typedef enum {
 } feeding_alarm_state_t;
 
 void feeding_defaults(feeding_data_t *data);
+void feeding_apply_birth_defaults(feeding_settings_t *settings, uint16_t birth_day);
 bool feeding_validate(const feeding_data_t *data);
 bool feeding_record_valid(feeding_record_t record);
+bool feeding_record_same_values(const feeding_record_t *a, const feeding_record_t *b);
 bool feeding_plan_valid(const feeding_plan_t *plan);
 feeding_type_t feeding_plan_type(const feeding_settings_t *settings);
-feeding_age_t feeding_birth_age(uint16_t birth_day, bool clock_valid, uint32_t now);
-feeding_age_t feeding_age(const feeding_settings_t *settings, feeding_birth_settings_t birth,
-                          bool clock_valid, uint32_t now);
+uint32_t feeding_birth_stamp(feeding_birth_settings_t birth);
+feeding_age_t feeding_birth_age(feeding_birth_settings_t birth, bool clock_valid, uint32_t now);
 feeding_reference_t feeding_reference(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
                                       const feeding_settings_t *settings, feeding_age_t age);
 feeding_guide_t feeding_guide(const feeding_settings_t *settings, feeding_age_t age);
+feeding_amount_range_t feeding_general_amount_per_feed(feeding_guide_t guide);
+unsigned feeding_record_default_ml(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
+                                   const feeding_settings_t *settings, feeding_age_t age);
 unsigned feeding_interval_minutes(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
                                   const feeding_settings_t *settings, feeding_birth_settings_t birth,
                                   bool clock_valid, uint32_t now);
@@ -148,7 +158,7 @@ const feeding_record_t *feeding_latest(const feeding_data_t *data);
 const feeding_record_t *feeding_latest_through(const feeding_data_t *data, uint32_t now);
 unsigned feeding_record_wait(const feeding_data_t *data, uint32_t stamp);
 bool feeding_append(feeding_data_t *data, feeding_record_t record);
-bool feeding_update(feeding_data_t *data, unsigned index, feeding_record_t record);
+bool feeding_update(feeding_data_t *data, unsigned index, feeding_record_t record, uint32_t now);
 bool feeding_undo(feeding_data_t *data);
 void feeding_clear_records(feeding_data_t *data);
 void feeding_week(const feeding_data_t *data, int end_day, feeding_day_t days[7]);
