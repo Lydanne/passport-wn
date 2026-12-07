@@ -126,5 +126,5 @@ bool feeding_backup_prepare(const feeding_data_t *data, uint8_t *file, unsigned 
                 FEED_BACKUP_ENTRY);
         ++report->additions;
     }
-    return report->additions <= FEEDING_CAPACITY - data->count;
+    return report->additions + data->count <= FEEDING_CAPACITY;
 }
