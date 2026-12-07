@@ -1,15 +1,27 @@
-[简体中文](README.md) · **English**
+**English** · [简体中文](README.md)
 
-# passport-wn
+# Feeding Assistant
 
-## Feeding Assistant
+An offline feeding log and reminder for FoloToy AI Passport. Home shows the next
+reminder countdown, the last feed, and the battery level. One press saves a
+feed, and its type and amount can be filled in later.
 
-An offline feeding assistant project for FoloToy AI Passport. The first version will log feeds, show their history and the next reminder, sound an alert at the scheduled time, and look up milk amount and mixing water temperature from a selected feeding plan.
+![Home screens for a countdown, an active reminder, and a next-day reminder in dark mode](docs/assets/feeding-assistant/home-screens.png)
 
-The current firmware is the inherited fetal movement tracker baseline. Its BSP, buttons, display, audio, clock, standby, and local storage implementations are available for reuse. [Source project passport-td](https://github.com/Lydanne/passport-td)
+## Quick start
 
-## Start development
+1. At boot, join the `Passport-WN-…` hotspot shown on the display to sync the clock.
+   When Home prompts for clock confirmation, Center opens manual setup.
+2. Press Center on the lit home screen to save a feeding time. Press Down while
+   the edit prompt is visible to open that entry.
+3. Use Up for the seven-day trend and hourly charts. Hold Center for reminders,
+   feeding references, and record export.
 
-1. Read [AGENTS.md](AGENTS.md) and the [platform documentation](docs/README.md).
-2. Run `python3 tools/install_passport_skills.py --check`. Use the same script with `--install` to install missing project skills.
-3. Open this project in Codex and use the [feeding assistant development prompt](docs/assets/feeding-assistant-prompt.md). It covers screens, controls, reminders, the basis for feeding references, and acceptance checks.
+[Illustrated user guide](docs/assets/feeding-assistant-guide.md) · [Development prompt](docs/assets/feeding-assistant-prompt.md)
+
+## Firmware
+
+Run `./tools/validate.sh` with ESP-IDF 5.5.3. The verified merged firmware is
+`build/FoloToy-AI-Passport-full.bin` at `0x0`. To upgrade an existing device,
+verify its partition layout and follow the guide for updating only the application.
+[Build, flash, and device acceptance](docs/assets/feeding-assistant-guide.md#build-and-flash)

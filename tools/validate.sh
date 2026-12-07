@@ -105,6 +105,25 @@ run_static_checks() {
     "${test_dir}/test_movement_store"
     python3 tools/build_movement_fonts.py --check
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_feeding_model.c main/feeding_model.c main/movement_log.c main/movement_clock.c main/movement_idle.c \
+        -o "${test_dir}/test_feeding_model"
+    "${test_dir}/test_feeding_model"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain -Itests/feeding_stubs -Itests/movement_stubs -Itests/bsp_stubs \
+        tests/test_feeding_store.c main/feeding_store.c main/feeding_model.c main/movement_log.c \
+        -o "${test_dir}/test_feeding_store"
+    "${test_dir}/test_feeding_store"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+        -Itests/feeding_stubs -Itests/bsp_stubs -Icomponents/bsp/include -Imain \
+        tests/test_feeding_app.c main/feeding_backup.c main/feeding_model.c \
+        main/movement_log.c main/movement_clock.c main/movement_idle.c \
+        "${dead_strip_flag}" -o "${test_dir}/test_feeding_app"
+    "${test_dir}/test_feeding_app"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_feeding_backup.c main/feeding_backup.c main/feeding_model.c main/movement_log.c \
+        -o "${test_dir}/test_feeding_backup"
+    "${test_dir}/test_feeding_backup"
+    python3 tools/build_feeding_fonts.py --check
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/test_ui_pixel_math.c main/ui_pixel_math.c \
         -o "${test_dir}/test_ui_pixel_math"
     "${test_dir}/test_ui_pixel_math"

@@ -51,7 +51,7 @@
 | 了解硬件、参与贡献 | [硬件指南](/docs/hardware-design/AI_HARDWARE_DEVELOPMENT_GUIDE.zh_CN.md) · [贡献指南](/.github/CONTRIBUTING.zh_CN.md) |
 
 > [!IMPORTANT]
-> `main` 是最小可运行的**硬件测试基线**，不是成品应用。
+> 本仓库的 `main` 构建[喂奶助手](/docs/assets/feeding-assistant-guide.zh_CN.md)。FoloToy 上游的 `main` 提供最小可运行的硬件测试基线。
 > 二次开发必须重新设计 UI，禁止沿用当前 demo 测试菜单和页面；
 > BSP API 与非 UI 逻辑仍可复用。
 
@@ -59,14 +59,14 @@
 
 1. 在 AI 编程工具中打开仓库，让它先阅读 [`AGENTS.md`](/AGENTS.md)。
 2. 由 AI 自行检查、安装[五个必需技能](/skills/README.zh_CN.md)，按当前环境要求取得必要权限。
-3. 描述你想做的应用，从 `main` 创建新的 `feature/*` 分支开始开发。
+3. 描述你想做的应用。从喂奶助手派生时使用本仓库，从硬件测试基线起步时使用 FoloToy 上游仓库，再创建 `feature/*` 分支。
 
 复制这段提示词，替换成你的创意：
 
 ```text
 请为 FoloToy AI Passport 开发一个离线习惯打卡应用。
 使用三个实体按键和 240×320 屏幕，记录保存在掉电不丢失的存储中。
-从 `main` 开始，创建 `feature/*` 分支并在该分支上开发。
+从选定的基线开始，创建 `feature/*` 分支并在该分支上开发。
 遵守 AGENTS.md 和 docs/hardware-design/AI_HARDWARE_DEVELOPMENT_GUIDE.md。
 先查找相关 demo 分支与 docs/reference/ 应用档案。
 硬件逻辑放在 components/bsp，应用逻辑放在 main。
@@ -99,9 +99,9 @@
 
 ## 示例分支是设计案例，不是功能堆叠
 
-每个 `demo/*` 分支都从基线演化出一个独立应用。它们的价值是展示具体问题的实现方式；新应用通常应从 `main` 建分支，按需参考，而不是把多个 demo 整体合并。
+每个 `demo/*` 分支都从基线演化出一个独立应用。它们的价值是展示具体问题的实现方式；新应用通常应从对应基线建分支，按需参考，而不是把多个 demo 整体合并。
 
-`main` 上的菜单和 `demo_*.c` 页面只是硬件能力测试界面，不是应用 UI。所有二次开发应用都必须重新设计并实现页面与交互流程，禁止使用当前测试菜单、页面或界面外壳；改名、换颜色不算满足要求。BSP API、普通 LVGL 控件、生命周期模式和独立逻辑仍可复用。详见[强制 UI 重新设计规则](/docs/development/ai-guide.zh_CN.md#二次开发-ui-强制重新设计)；维护基线硬件测试 demo 本身属于另一类任务。
+硬件基线中的菜单和 `demo_*.c` 页面只是硬件能力测试界面，不是应用 UI。所有二次开发应用都必须重新设计并实现页面与交互流程，禁止使用当前测试菜单、页面或界面外壳；改名、换颜色不算满足要求。BSP API、普通 LVGL 控件、生命周期模式和独立逻辑仍可复用。详见[强制 UI 重新设计规则](/docs/development/ai-guide.zh_CN.md#二次开发-ui-强制重新设计)；维护基线硬件测试 demo 本身属于另一类任务。
 
 | 分支 | 展示的应用 | 值得复用的模式 |
 | --- | --- | --- |
@@ -114,7 +114,7 @@
 <details>
 <summary><strong>查看示例并创建应用分支</strong></summary>
 
-查看示例而不切换当前工作区：
+在硬件基线仓库中，可以不切换当前工作树查看示例。
 
 ```bash
 git branch -r --list 'origin/demo/*'
@@ -122,14 +122,14 @@ git diff main...origin/demo/tetris-game -- main components tests
 git show origin/demo/tetris-game:main/demo_tetris.c
 ```
 
-开始新应用。本仓库在同一个基线上承载多个独立项目：从 `main` 开始后，应创建 `feature/*` 分支并在该分支上开发，**不要**直接在 `main` 上开发。每个项目的最终分支都是 `feature/*`（如 `feature/my-passport-app`），让 `main` 保持干净的上游基线，各项目互不纠缠。
+开始新应用。在硬件基线仓库中，从 `main` 创建独立的 `feature/*` 分支，使各应用可以分别构建。
 
 ```bash
 git switch main
 git switch -c feature/my-passport-app
 ```
 
-示例分支之间可能改变了同一菜单、配置或驱动。应先理解差异，再提取状态模型、资源流水线或并发模式；不能因为代码曾出现在示例分支，就把它当成当前 `main` 的 BSP 保证。
+示例分支之间可能改变了同一菜单、配置或驱动。应先理解差异，再提取状态模型、资源流水线或并发模式；不能因为代码曾出现在示例分支，就把它当成当前 BSP 的接口保证。
 
 </details>
 
@@ -137,13 +137,13 @@ git switch -c feature/my-passport-app
 
 **ESP32-C3 · 8 MB Flash · 无 PSRAM · 240 × 320 屏幕 · 三个实体按键**
 
-默认分区仅包含 **NVS、PHY data 和占用剩余 Flash 的单个 factory 应用**。
+上游默认分区包含 **NVS、PHY data 和占用剩余 Flash 的单个 factory 应用**。
 用户固件可按需调整为其他合法的 8 MB 布局，详见[固件布局](development/engineering/firmware-layout.zh_CN.md)。
 
 <details>
 <summary><strong>展开完整能力表</strong> — 接口、限制与实现细节</summary>
 
-下表描述的是当前 `main` 已提供的应用能力，而不是芯片数据手册中所有可能的能力。
+下表列出 BSP 接口及硬件基线示例。喂奶助手的热点、提醒和待机行为见[使用指南](/docs/assets/feeding-assistant-guide.zh_CN.md)。
 
 | 能力 | 已确认实现 | 应用接口 | 必须遵守的边界 |
 | --- | --- | --- | --- |
@@ -159,7 +159,7 @@ git switch -c feature/my-passport-app
 
 所有引脚、地址、面板参数和按键电压窗口只在 [`components/bsp/include/bsp_pins.h`](/components/bsp/include/bsp_pins.h) 定义。应用代码不得复制这些常量。完整引脚表、面板初始化、ADC 阈值、I2C 地址规则、音频时钟和内存说明见 [AI 硬件开发指南](/docs/hardware-design/AI_HARDWARE_DEVELOPMENT_GUIDE.zh_CN.md)。
 
-应用也可以使用 ESP-IDF 提供的定时器、FreeRTOS 任务和内部 Flash/NVS；番茄钟分支提供了 NVS 示例。Wi-Fi 和 Bluetooth LE 仍是 ESP-IDF 应用服务而非 BSP API：其菜单页面仅在打开时初始化对应协议栈、退出时释放。`demo/claude-buddy-port` 仍是更完整的 BLE 应用架构参考，不能替代对当前板卡天线、射频表现、功耗和共存行为的实测。
+应用也可以使用 ESP-IDF 提供的定时器、FreeRTOS 任务和内部 Flash/NVS；番茄钟分支提供了 NVS 示例。Wi-Fi 和 Bluetooth LE 仍是 ESP-IDF 应用服务而非 BSP API：基线示例仅在打开对应菜单时初始化协议栈、退出时释放。`demo/claude-buddy-port` 仍是更完整的 BLE 应用架构参考，不能替代对当前板卡天线、射频表现、功耗和共存行为的实测。
 
 ### 不属于当前能力契约的事项
 
@@ -178,13 +178,13 @@ git switch -c feature/my-passport-app
 ```text
 components/bsp/include/  BSP 公开 API 与 bsp_pins.h 硬件事实
 components/bsp/src/      显示、按键、音频、电池、共享 I2C 实现
-main/                    最小菜单、LVGL UI 与独立硬件演示页
+main/                    喂奶助手、LVGL 界面及参考演示页
 tests/                   可脱离硬件运行的轻量逻辑测试源
 tools/                   本地与 CI 共用的验证及固件校验脚本
 docs/                    项目说明、变更记录、工程/协作规范与设计参考
 .github/                 GitHub 社区文档、PR 模板、Issue Form 与 CI 工作流
 sdkconfig.defaults       ESP32-C3、USB console、Flash、LVGL 默认配置
-partitions.csv           最简默认分区：NVS、PHY data 和单个 factory 应用
+partitions.csv           NVS、PHY data、factory 应用及喂奶数据 NVS 分区
 dependencies.lock        可复现的 ESP-IDF Managed Component 解析结果
 AGENTS.md / AGENTS.zh_CN.md  AI agent 必读入口（英文 / 简体中文）
 LICENSE                  仓库许可证
@@ -198,6 +198,7 @@ LICENSE                  仓库许可证
 
 | 入口 | 你可以找到 |
 | --- | --- |
+| [喂奶助手](/docs/assets/feeding-assistant-guide.zh_CN.md) | 使用步骤、界面图例、备份与刷写验收 |
 | [开发指南](/docs/development/README.zh_CN.md) | AI 工作流、工程规范、CI 与发布流程 |
 | [AI 技能](/skills/README.zh_CN.md) | 开发、环境准备、构建、真机测试与故障诊断 |
 | [硬件资料](/docs/hardware-design/README.zh_CN.md) | 板卡事实、接口边界、验收清单与排障 |

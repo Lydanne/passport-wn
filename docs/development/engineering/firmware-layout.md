@@ -4,9 +4,10 @@
 
 # Firmware Layout
 
-This repository is a minimal base for user-defined firmware targeting an
-ESP32-C3 with 8 MB Flash. Its default does not reserve product-specific
-identity, OTA, or unused data partitions.
+The FoloToy AI Passport baseline targets an ESP32-C3 with 8 MB Flash. Its
+default layout has no product identity, OTA, or reserved data partitions.
+This fork adds a dedicated feeding-data partition. See the [application layout
+and update offsets](../../assets/feeding-assistant-guide.md#build-and-flash).
 
 ## Default layout
 

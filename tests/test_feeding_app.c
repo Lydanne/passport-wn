@@ -1,0 +1,575 @@
+#include <assert.h>
+
+#include "../main/feeding_app.c"
+
+static feeding_data_t flash;
+static bool fail_save;
+static unsigned tone_count, confirmations;
+static unsigned tone_volume;
+static feeding_view_t view;
+
+const char feeding_transfer_page[] __asm__("_binary_feeding_transfer_html_start") = "test";
+static bool portal_open, clock_sample_pending;
+static movement_transfer_event_t portal_event;
+static movement_clock_sample_t clock_sample;
+static void *portal_upload;
+static unsigned portal_records;
+static int64_t fake_now;
+
+int64_t esp_timer_get_time(void)
+{
+    return fake_now;
+}
+
+esp_err_t passport_transfer_start(const passport_transfer_options_t *options, bool needs_clock,
+                                 char ssid[MOVEMENT_TRANSFER_SSID_SIZE],
+                                 char password[PASSPORT_TRANSFER_PASSWORD_SIZE])
+{
+    assert(!portal_open && options->page == feeding_transfer_page);
+    if (!options->backup) {
+        assert(needs_clock && !strcmp(options->ssid_prefix, "Passport-WN"));
+    } else {
+        assert(options->backup_size >= FEED_BACKUP_HEADER);
+        assert(options->decode_upload == feeding_backup_read);
+        assert(!strcmp(options->ssid_prefix, "WN-Backup"));
+    }
+    snprintf(ssid, MOVEMENT_TRANSFER_SSID_SIZE, "%s-000000", options->ssid_prefix);
+    snprintf(password, PASSPORT_TRANSFER_PASSWORD_SIZE, "%s", options->backup ? "00000000" : "");
+    portal_open = true;
+    portal_event = MOVEMENT_TRANSFER_ACTIVE;
+    return ESP_OK;
+}
+
+esp_err_t passport_transfer_stop(void **upload, unsigned *count)
+{
+    assert(portal_open);
+    if (upload) {
+        *upload = portal_upload;
+        *count = portal_records;
+    } else {
+        free(portal_upload);
+    }
+    portal_upload = NULL;
+    clock_sample_pending = false;
+    portal_open = false;
+    return ESP_OK;
+}
+
+movement_transfer_event_t movement_transfer_poll(int64_t now, unsigned *seconds)
+{
+    (void)now;
+    assert(portal_open);
+    *seconds = 12;
+    return portal_event;
+}
+
+bool movement_transfer_take_clock(movement_clock_sample_t *sample)
+{
+    if (!clock_sample_pending) {
+        return false;
+    }
+    clock_sample_pending = false;
+    *sample = clock_sample;
+    return true;
+}
+
+esp_err_t feeding_store_save(const feeding_data_t *data)
+{
+    assert(feeding_validate(data));
+    if (fail_save) {
+        return ESP_FAIL;
+    }
+    flash = *data;
+    return ESP_OK;
+}
+
+void feeding_sound_saved(void) { ++confirmations; }
+
+void feeding_sound_start(uint8_t volume)
+{
+    if (volume) {
+        ++tone_count;
+        tone_volume = volume;
+    }
+}
+
+void feeding_sound_stop(void) {}
+bool feeding_sound_failed(void) { return false; }
+
+void feeding_ui_draw(const feeding_view_t *page)
+{
+    view = *page;
+}
+
+const char *feeding_ui_type(unsigned type)
+{
+    assert(type < FEED_PLAN_TYPE_COUNT);
+    return "type";
+}
+
+const char *feeding_ui_basis(unsigned basis)
+{
+    assert(basis < FEED_BASIS_COUNT);
+    return "basis";
+}
+
+void feeding_ui_time(char *buffer, size_t size, uint32_t time, bool with_date)
+{
+    (void)with_date;
+    snprintf(buffer, size, "%u", (unsigned)time);
+}
+
+static void press(bsp_btn_t button, bool held, int64_t at)
+{
+    fake_now = at;
+    apply_action((input_t){.button = button, .at = at}, held, at);
+}
+
+static void stage_backup(const feeding_data_t *incoming)
+{
+    assert(portal_open);
+    size_t size = feeding_backup_size(incoming);
+    portal_upload = malloc(size);
+    assert(portal_upload && feeding_backup_write(incoming, portal_upload, size));
+    assert(feeding_backup_read(portal_upload, size, &portal_records));
+    portal_event = MOVEMENT_TRANSFER_UPLOADED;
+}
+
+int main(void)
+{
+    const int64_t second = 1000000;
+    const int64_t start = 15 * second;
+    uint32_t initial;
+    assert(movement_date_encode((movement_date_t){2026, 12, 6, 23, 58, 0}, &initial));
+    feeding_defaults(&s_data);
+    press(BSP_BTN_OK, false, start);
+    render();
+    assert(s_page == PAGE_HOME && !view.storage_ready && !s_data.count);
+    s_storage = true;
+    press(BSP_BTN_OK, false, start);
+    assert(s_page == PAGE_CLOCK && !s_data.count);
+    s_date = movement_date_decode(initial);
+    s_focus = DATE_SAVE;
+    press(BSP_BTN_OK, false, start);
+    assert(s_clock_ready && s_page == PAGE_HOME && !s_data.count);
+    s_data.settings.enabled = 1;
+    s_data.settings.interval_min = 5;
+
+    // A short press writes immediately. A failed write retains its original time for retry.
+    fail_save = true;
+    press(BSP_BTN_OK, false, start);
+    assert(s_page == PAGE_RETRY && s_focus == 0 && !s_data.count && !confirmations);
+    assert(s_record.stamp == initial);
+    fail_save = false;
+    press(BSP_BTN_OK, false, start + second);
+    assert(s_page == PAGE_HOME && s_data.count == 1 && confirmations == 1);
+    const feeding_record_t *record = feeding_record_at(&s_data, 0);
+    assert(record->stamp == initial && !record->ml && record->type == FEED_TYPE_UNKNOWN);
+    assert(s_alarm.armed && s_alarm.due == initial + 5 * 60);
+    render();
+    assert(view.kind == FEED_UI_HOME && view.latest == initial && view.alarm == FEED_ALARM_WAITING);
+    assert(view.storage_ready && !view.latest_ml && strstr(view.notice, "下键补填"));
+
+    press(BSP_BTN_OK, false, start + second);
+    assert(s_data.count == 1 && flash.count == 1 && confirmations == 1);
+    assert(s_alarm.due == initial + 5 * 60 && strstr(s_notice, "本次未记") && strstr(s_notice, "59"));
+
+    // Down, Center opens the latest entry. Type and mL can be added independently.
+    press(BSP_BTN_DOWN, false, start + second);
+    press(BSP_BTN_OK, false, start + second);
+    assert(s_page == PAGE_RECORD);
+    press(BSP_BTN_OK, false, start + second);
+    press(BSP_BTN_UP, false, start + second);
+    press(BSP_BTN_OK, false, start + second);
+    press(BSP_BTN_DOWN, false, start + second);
+    press(BSP_BTN_OK, false, start + second);
+    press(BSP_BTN_UP, true, start + second);
+    press(BSP_BTN_OK, false, start + second);
+    press(BSP_BTN_DOWN, false, start + second);
+    press(BSP_BTN_DOWN, false, start + second);
+    press(BSP_BTN_OK, false, start + second);
+    assert(s_page == PAGE_HISTORY && s_data.count == 1 && confirmations == 1);
+    assert(feeding_record_at(&s_data, 0)->ml == 10 && feeding_record_at(&s_data, 0)->type == FEED_TYPE_NURSING);
+    render();
+    assert(view.row_count == 1 && strstr(view.rows[0].value, "10 mL"));
+
+    // The app selects a deadline wait even after the screen goes off.
+    int64_t deadline = start + 300 * second;
+    assert(next_wait(MOVEMENT_SCREEN_OFF, deadline - 2 * second) == 2001);
+    assert(poll_alarm(deadline - second) && tone_count == 0); // Day rolled over.
+    fail_save = true;
+    assert(poll_alarm(deadline) && tone_count == 0 && s_alarm.armed);
+    assert(!poll_alarm(deadline + 1) && s_alarm.armed);
+    fail_save = false;
+    assert(poll_alarm(deadline + second) && tone_count == 1 && tone_volume == s_data.settings.volume);
+    assert(!poll_alarm(deadline + 2 * second) && tone_count == 1 && s_attention);
+    acknowledge();
+    assert(!s_attention);
+
+    // Startup keeps stored data and requires the clock to be confirmed again.
+    s_data = flash;
+    s_clock_ready = false;
+    rebase_alarm(deadline + second);
+    assert(!s_alarm.due && !s_alarm.armed &&
+           next_wait(MOVEMENT_SCREEN_OFF, deadline + second) == portMAX_DELAY);
+    s_clock_ready = true;
+    rebase_alarm(start + second);
+    assert(s_alarm.due == initial + 300 && !s_alarm.armed);
+    assert(!poll_alarm(deadline + 10 * second) && tone_count == 1);
+    go(PAGE_HOME, 0);
+    render();
+    assert(view.alarm == FEED_ALARM_DUE && view.has_latest && view.latest_ml == 10);
+
+    // Save one more feed with a muted reminder, then undo it.
+    s_data.settings.volume = 0;
+    press(BSP_BTN_OK, false, deadline + 10 * second);
+    assert(s_data.count == 2 && s_alarm.armed && confirmations == 2);
+    assert(poll_alarm(deadline + 310 * second) && s_attention && tone_count == 1);
+    acknowledge();
+    press(BSP_BTN_OK, true, deadline + 310 * second);
+    assert(s_page == PAGE_MENU && s_focus == MENU_UNDO);
+    press(BSP_BTN_OK, false, deadline + 310 * second);
+    assert(s_page == PAGE_UNDO && s_data.count == 2);
+    press(BSP_BTN_OK, false, deadline + 310 * second);
+    assert(s_page == PAGE_HOME && s_data.count == 1 && s_alarm.due == initial + 300);
+    // Wi-Fi boot sync applies the browser clock, then returns to the app.
+    fake_now = deadline + 311 * second;
+    s_clock_ready = false;
+    open_transfer(true, PAGE_HOME, fake_now);
+    assert(s_page == PAGE_TRANSFER && portal_open && !s_wifi_password[0]);
+    clock_sample = (movement_clock_sample_t){initial + 900, fake_now};
+    clock_sample_pending = true;
+    portal_event = MOVEMENT_TRANSFER_CLOCK_RECEIVED;
+    assert(poll_transfer(fake_now) && !portal_open && s_page == PAGE_HOME && s_clock_ready);
+    assert(s_now == initial + 900 && flash.clock_seed == s_now && s_data.count == 1);
+
+    // The menu wraps from Undo to Settings. Leaving an unsaved draft asks what to do.
+    press(BSP_BTN_OK, true, fake_now);
+    press(BSP_BTN_UP, false, fake_now);
+    assert(s_focus == MENU_SETTINGS);
+    press(BSP_BTN_OK, false, fake_now);
+    s_focus = SET_THEME;
+    press(BSP_BTN_OK, false, fake_now);
+    render();
+    assert(view.dark && !s_data.settings.dark);
+    return_home(fake_now);
+    assert(s_page == PAGE_SETTINGS_EXIT && s_focus == SET_EXIT_SAVE);
+    press(BSP_BTN_DOWN, false, fake_now);
+    press(BSP_BTN_OK, false, fake_now);
+    assert(s_page == PAGE_SETTINGS && s_focus == SET_THEME && s_settings.dark);
+    return_home(fake_now);
+    press(BSP_BTN_DOWN, false, fake_now);
+    press(BSP_BTN_DOWN, false, fake_now);
+    press(BSP_BTN_OK, false, fake_now);
+    render();
+    assert(s_page == PAGE_HOME && !view.dark);
+
+    // Backups are password-protected. Upload is staged until physically confirmed.
+    go(PAGE_MENU, MENU_BACKUP);
+    press(BSP_BTN_OK, false, fake_now);
+    assert(portal_open && s_wifi_password[0]);
+    feeding_data_t incoming;
+    feeding_defaults(&incoming);
+    incoming.next_id = 100;
+    assert(feeding_append(&incoming, *feeding_record_at(&s_data, 0)));
+    assert(feeding_append(&incoming, (feeding_record_t){.stamp = initial + 60, .ml = 80, .type = FEED_TYPE_POWDER}));
+    stage_backup(&incoming);
+    assert(poll_transfer(fake_now) && !portal_open && s_page == PAGE_IMPORT);
+    assert(s_data.count == 1 && s_import_report.additions == 1 && s_import_report.retained == 1);
+    press(BSP_BTN_OK, false, fake_now);
+    assert(s_page == PAGE_MENU && s_focus == MENU_BACKUP && flash.count == 2);
+    assert(feeding_record_at(&s_data, 0)->ml == 80);
+    // The week opens hourly counts. Today's shortcut preserves the direct editing entry.
+    return_home(fake_now);
+    press(BSP_BTN_UP, false, fake_now);
+    assert(s_page == PAGE_WEEK);
+    press(BSP_BTN_UP, false, fake_now);
+    int selected = s_week_day;
+    press(BSP_BTN_OK, false, fake_now);
+    render();
+    assert(s_page == PAGE_HOURS && s_hours_day == selected && view.kind == FEED_UI_HOURS);
+    assert(view.hours.total == 2 && view.hours.peak_hour == 23);
+    press(BSP_BTN_OK, false, fake_now);
+    assert(s_page == PAGE_HISTORY && s_history_day == selected && !s_history_today);
+    press(BSP_BTN_OK, true, fake_now);
+    assert(s_page == PAGE_HOURS && s_hours_day == selected);
+    press(BSP_BTN_OK, true, fake_now);
+    assert(s_page == PAGE_WEEK && s_week_day == selected);
+
+    return_home(fake_now);
+    press(BSP_BTN_DOWN, false, fake_now);
+    assert(s_page == PAGE_HISTORY && s_history_today);
+    press(BSP_BTN_UP, true, fake_now);
+    render();
+    assert(s_page == PAGE_HOURS && view.hours.total == 0);
+    press(BSP_BTN_UP, false, fake_now);
+    render();
+    assert(s_hours_day == selected && view.hours.total == 2);
+    press(BSP_BTN_OK, true, fake_now);
+    assert(s_page == PAGE_HISTORY && s_history_today);
+    go(PAGE_MENU, MENU_SETTINGS);
+    press(BSP_BTN_OK, false, fake_now);
+    s_focus = SET_RECORD_SOUND;
+    press(BSP_BTN_OK, false, fake_now);
+    s_focus = SET_SAVE;
+    press(BSP_BTN_OK, false, fake_now);
+    assert(flash.record_silent && s_data.record_silent);
+    return_home(fake_now);
+    press(BSP_BTN_OK, false, fake_now);
+    assert(s_data.count == 3 && confirmations == 2);
+    press(BSP_BTN_OK, false, fake_now);
+    assert(s_data.count == 3 && confirmations == 2 && strstr(s_notice, "60"));
+    go(PAGE_MENU, MENU_SETTINGS);
+    press(BSP_BTN_OK, false, fake_now);
+    s_focus = SET_RECORD_GUARD;
+    press(BSP_BTN_OK, false, fake_now);
+    s_focus = SET_SAVE;
+    press(BSP_BTN_OK, false, fake_now);
+    assert(flash.record_guard_disabled && s_data.record_guard_disabled);
+    return_home(fake_now);
+    press(BSP_BTN_OK, false, fake_now);
+    assert(s_data.count == 4 && confirmations == 2);
+    go(PAGE_MENU, MENU_REFERENCE);
+    press(BSP_BTN_OK, false, fake_now);
+    render();
+    assert(view.kind == FEED_UI_REFERENCE && view.reference_page == FEED_REF_OVERVIEW);
+    assert(view.page_number == 1 && view.page_count == 3);
+    press(BSP_BTN_DOWN, false, fake_now);
+    render();
+    assert(view.reference_page == FEED_REF_PLAN);
+    press(BSP_BTN_OK, false, fake_now);
+    render();
+    assert(view.reference_page == FEED_REF_NOTES && view.page_number == 3 && view.page_count == 3);
+
+    // Fixed menus show the visible page, not the selected row number.
+    go(PAGE_MENU, MENU_UNDO);
+    render();
+    assert(view.page_number == 1 && view.page_count == 2);
+    press(BSP_BTN_UP, false, fake_now);
+    render();
+    assert(s_focus == MENU_SETTINGS && view.page_number == 2 && view.page_count == 2);
+    press(BSP_BTN_OK, false, fake_now);
+    s_focus = SET_RECORD_GUARD;
+    render();
+    assert(view.page_number == 3 && view.page_count == 4);
+    s_focus = SET_SAVE;
+    render();
+    assert(view.page_number == 4 && view.page_count == 4);
+
+    // A partial final history page still counts its earlier rows.
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(feeding_append(&s_data, (feeding_record_t){.stamp = s_now - i}));
+    }
+    open_history(true);
+    render();
+    assert(view.row_count == 4 && view.page_number == 1 && view.page_count == 2);
+    press(BSP_BTN_DOWN, true, fake_now);
+    render();
+    assert(view.row_count == 1 && view.focus == 0 && view.page_number == 2 && view.page_count == 2);
+    press(BSP_BTN_UP, false, fake_now);
+    render();
+    assert(view.row_count == 4 && view.focus == 3 && view.page_number == 1);
+
+    // Seven-day browsing includes a short last page and future-dated records.
+    assert(feeding_append(&s_data, (feeding_record_t){.stamp = s_now - 7 * MOVEMENT_DAY}));
+    assert(feeding_append(&s_data, (feeding_record_t){.stamp = s_now + 8 * MOVEMENT_DAY}));
+    return_home(fake_now);
+    press(BSP_BTN_UP, false, fake_now);
+    render();
+    assert(view.page_number == 3 && view.page_count == 4);
+    press(BSP_BTN_UP, true, fake_now);
+    render();
+    assert(view.page_number == 4 && view.page_count == 4);
+    press(BSP_BTN_DOWN, true, fake_now);
+    press(BSP_BTN_DOWN, true, fake_now);
+    render();
+    assert(view.page_number == 2 && view.page_count == 4);
+    press(BSP_BTN_DOWN, false, fake_now);
+    render();
+    assert(view.page_number == 1 && view.page_count == 4);
+
+    // Birth-date setup previews computed values and persists them only on Settings save.
+    uint32_t before_month_one;
+    assert(movement_date_encode((movement_date_t){2026, 12, 7, 23, 30, 0}, &before_month_one));
+    assert(apply_clock((movement_clock_sample_t){before_month_one, fake_now}, fake_now));
+    assert(feeding_append(&s_data, (feeding_record_t){.stamp = before_month_one}));
+    go(PAGE_MENU, MENU_SETTINGS);
+    press(BSP_BTN_OK, false, fake_now);
+    press(BSP_BTN_OK, false, fake_now);
+    assert(s_page == PAGE_BIRTH);
+    s_date = (movement_date_t){2026, 12, 8, 0, 0, 0};
+    s_focus = BIRTH_SAVE;
+    press(BSP_BTN_OK, false, fake_now);
+    assert(s_page == PAGE_BIRTH && !s_birth.birth_day);
+    s_date = (movement_date_t){2026, 11, 8, 0, 0, 0};
+    press(BSP_BTN_OK, false, fake_now);
+    assert(s_page == PAGE_SETTINGS && s_birth.birth_day && !flash.birth.birth_day);
+    s_focus = SET_AGE_MODE;
+    press(BSP_BTN_OK, false, fake_now);
+    render();
+    assert(strstr(view.rows[SET_MONTH].value, "0月龄") && strstr(view.rows[SET_MONTH].value, "29日龄"));
+    s_focus = SET_PATTERN;
+    press(BSP_BTN_OK, false, fake_now);
+    for (unsigned i = 0; i < FEED_PATTERN_FORMULA; ++i) {
+        press(BSP_BTN_UP, false, fake_now);
+    }
+    press(BSP_BTN_OK, false, fake_now);
+    s_focus = SET_FORMULA;
+    press(BSP_BTN_OK, false, fake_now);
+    press(BSP_BTN_UP, false, fake_now);
+    press(BSP_BTN_OK, false, fake_now);
+    s_focus = SET_INTERVAL_MODE;
+    press(BSP_BTN_OK, false, fake_now);
+    press(BSP_BTN_UP, false, fake_now);
+    press(BSP_BTN_UP, false, fake_now);
+    press(BSP_BTN_OK, false, fake_now);
+    return_home(fake_now);
+    assert(s_page == PAGE_SETTINGS_EXIT && s_focus == SET_EXIT_SAVE);
+    fail_save = true;
+    press(BSP_BTN_OK, false, fake_now);
+    assert(s_page == PAGE_SETTINGS_EXIT && !flash.birth.birth_day);
+    fail_save = false;
+    press(BSP_BTN_OK, false, fake_now);
+    assert(s_page == PAGE_HOME);
+    assert(flash.birth.age_automatic && flash.birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA);
+    assert(!s_alarm.armed && !s_alarm.due);
+    go(PAGE_HOME, 0);
+    render();
+    assert(view.interval_hint);
+
+    int64_t midnight_at = fake_now + 1800 * second;
+    assert(next_wait(MOVEMENT_SCREEN_OFF, midnight_at - second) == 1001);
+    assert(poll_alarm(midnight_at));
+    assert(s_alarm_interval == 180 && s_alarm.armed && s_alarm.due == before_month_one + 3 * MOVEMENT_HOUR);
+    go(PAGE_REFERENCE, FEED_REF_OVERVIEW);
+    render();
+    assert(view.reference_age_known && view.reference_month == 1 && view.guide == FEED_GUIDE_FORMULA_MONTH_ONE);
+    go(PAGE_MENU, MENU_SETTINGS);
+    press(BSP_BTN_OK, false, midnight_at);
+    render();
+    assert(strstr(view.rows[SET_MONTH].value, "1月龄") && strstr(view.rows[SET_MONTH].value, "30日龄"));
+    assert(strstr(view.rows[SET_INTERVAL].value, "自动") && strstr(view.rows[SET_INTERVAL].value, "180"));
+    press(BSP_BTN_OK, false, midnight_at);
+    s_focus = BIRTH_CLEAR;
+    press(BSP_BTN_OK, false, midnight_at);
+    assert(s_page == PAGE_SETTINGS && !s_birth.birth_day && flash.birth.birth_day);
+    press(BSP_BTN_UP, false, midnight_at);
+    assert(s_focus == SET_SAVE);
+
+    // A manually scheduled first reminder at midnight still fires when auto timing changes.
+    feeding_birth_settings_t saved_birth = flash.birth;
+    feeding_defaults(&s_data);
+    s_data.birth = saved_birth;
+    s_data.settings.enabled = 1;
+    s_data.settings.pattern = FEED_PATTERN_FORMULA;
+    s_data.settings.formula_type = FEED_TYPE_POWDER;
+    s_data.settings.first_at = before_month_one + 1800;
+    assert(apply_clock((movement_clock_sample_t){before_month_one, midnight_at}, midnight_at));
+    assert(s_alarm.armed && s_alarm_interval == 0);
+    unsigned prior_tones = tone_count;
+    assert(poll_alarm(midnight_at + 1800 * second));
+    assert(s_alarm_interval == 180 && s_attention && tone_count == prior_tones + 1);
+
+    // Clearing is a separate Settings action. Cancel is selected by default.
+    acknowledge();
+    assert(feeding_append(&s_data, (feeding_record_t){.stamp = s_now - 10, .ml = 100}));
+    assert(feeding_append(&s_data, (feeding_record_t){.stamp = s_now}));
+    s_data.plans[0] = (feeding_plan_t){
+        .through_month = 5, .type = FEED_TYPE_POWDER, .status = FEED_PLAN_VERIFIED,
+        .min_ml = 90, .max_ml = 120, .reference = "TEST-PLAN",
+    };
+    s_write = s_data;
+    assert(persist());
+    int64_t clear_at = midnight_at + 1800 * second;
+    rebase_alarm(clear_at);
+    uint32_t previous_due = s_alarm.due;
+    assert(previous_due > s_now && s_alarm.armed);
+    go(PAGE_MENU, MENU_SETTINGS);
+    press(BSP_BTN_OK, false, clear_at);
+    press(BSP_BTN_UP, false, clear_at);
+    press(BSP_BTN_UP, false, clear_at);
+    assert(s_focus == SET_CLEAR_RECORDS);
+    render();
+    assert(view.page_number == 4 && view.page_count == 4);
+    press(BSP_BTN_OK, false, clear_at);
+    render();
+    assert(s_page == PAGE_CLEAR_RECORDS && view.focus == CLEAR_CANCEL && view.row_count == CLEAR_ITEMS);
+    press(BSP_BTN_OK, false, clear_at);
+    assert(s_page == PAGE_SETTINGS && s_data.count == 2 && flash.count == 2);
+    assert(s_alarm.due == previous_due && s_alarm.armed);
+
+    // A failed snapshot write leaves both the records and the active deadline intact.
+    s_settings.dark = 1;
+    press(BSP_BTN_OK, false, clear_at);
+    press(BSP_BTN_DOWN, false, clear_at);
+    fail_save = true;
+    press(BSP_BTN_OK, false, clear_at);
+    assert(s_page == PAGE_CLEAR_RECORDS && s_data.count == 2 && flash.count == 2);
+    assert(s_alarm.due == previous_due && s_alarm.armed && strstr(s_notice, "清空失败"));
+    fail_save = false;
+    press(BSP_BTN_OK, false, clear_at);
+    assert(s_page == PAGE_SETTINGS && !s_data.count && !flash.count && !s_alarm.armed && !s_alarm.due);
+    assert(flash.birth.birth_day == saved_birth.birth_day && flash.birth.age_automatic);
+    assert(flash.plans[0].min_ml == 90 && flash.settings.enabled && !flash.settings.dark);
+    assert(!flash.settings.first_at && !flash.next_settled && !flash.settled[0] && flash.clock_seed);
+    press(BSP_BTN_OK, false, clear_at);
+    assert(s_page == PAGE_SETTINGS && strstr(s_notice, "暂无记录"));
+    press(BSP_BTN_DOWN, false, clear_at);
+    assert(s_focus == SET_SAVE);
+    press(BSP_BTN_OK, false, clear_at);
+    assert(flash.settings.dark && !flash.settings.first_at && !s_alarm.due);
+    return_home(clear_at);
+    render();
+    assert(!view.has_latest);
+    press(BSP_BTN_OK, false, clear_at);
+    assert(flash.count == 1 && s_alarm.armed && s_alarm.due == s_now + 3 * MOVEMENT_HOUR);
+
+    // The shortcut follows the newly saved record even when the calendar day changes.
+    int64_t record_at = clear_at + 2 * second;
+    uint32_t last_second = s_now + MOVEMENT_DAY - 1;
+    feeding_clear_records(&s_data);
+    assert(apply_clock((movement_clock_sample_t){last_second, record_at}, record_at));
+    press(BSP_BTN_OK, false, record_at);
+    uint64_t recent_id = feeding_latest(&flash)->id;
+    assert(poll_alarm(record_at + second));
+    render();
+    assert(view.quick_fill && view.now / MOVEMENT_DAY > view.latest / MOVEMENT_DAY);
+    press(BSP_BTN_DOWN, false, record_at + second);
+    assert(s_page == PAGE_RECORD && s_record_from_home && s_record.id == recent_id && s_record.stamp == last_second);
+    s_record.ml = 75;
+    s_focus = RECORD_SAVE;
+    press(BSP_BTN_OK, false, record_at + second);
+    assert(s_page == PAGE_HOME && feeding_latest(&flash)->ml == 75 && feeding_latest(&flash)->id == recent_id);
+    press(BSP_BTN_DOWN, false, record_at + second);
+    render();
+    assert(s_page == PAGE_HISTORY && !view.row_count);
+
+    // Review ambiguous entries and import only confidently new records.
+    feeding_defaults(&incoming);
+    incoming.next_id = recent_id + 1024;
+    assert(feeding_append(&incoming, (feeding_record_t){.stamp = last_second, .ml = 80}));
+    assert(feeding_append(&incoming, (feeding_record_t){.stamp = last_second + 1, .ml = 90}));
+    go(PAGE_MENU, MENU_BACKUP);
+    press(BSP_BTN_OK, false, record_at + second);
+    stage_backup(&incoming);
+    assert(poll_transfer(fake_now) && s_page == PAGE_IMPORT);
+    assert(s_import_report.additions == 2 && s_import_report.uncertain == 1);
+    s_focus = IMPORT_REVIEW;
+    press(BSP_BTN_OK, false, fake_now);
+    render();
+    assert(s_page == PAGE_IMPORT_REVIEW && view.row_count == 1);
+    press(BSP_BTN_OK, true, fake_now);
+    press(BSP_BTN_UP, false, fake_now);
+    press(BSP_BTN_UP, false, fake_now);
+    assert(s_page == PAGE_IMPORT && s_focus == IMPORT_SAFE);
+    press(BSP_BTN_OK, false, fake_now);
+    assert(s_page == PAGE_MENU && flash.count == 2 && feeding_find_record(&flash, recent_id, NULL)->ml == 75);
+    press(BSP_BTN_OK, false, fake_now);
+    stage_backup(&incoming);
+    assert(poll_transfer(fake_now) && s_page == PAGE_IMPORT && s_focus == IMPORT_REVIEW);
+    assert(s_import_report.additions == 1 && s_import_report.uncertain == 1);
+    press(BSP_BTN_DOWN, false, fake_now);
+    press(BSP_BTN_OK, false, fake_now);
+    assert(s_page == PAGE_MENU && !s_import && flash.count == 2);
+    puts("Feeding app flow tests passed");
+}

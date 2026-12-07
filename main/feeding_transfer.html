@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>喂奶助手</title>
+  <style>
+    body {
+      margin: 2rem auto;
+      padding: 0 1rem;
+      max-width: 28rem;
+      font: 1rem system-ui;
+      background: #fffbef; color-scheme: light dark;
+      color: #382334;
+    }
+    section { padding: 1rem; margin: 1rem 0; border-radius: 1rem; background: #fffdfa; }
+    h2 { font-size: 1.125rem; margin: 0 0 .75rem; }
+    a, button {
+      display: inline-block;
+      padding: .65rem .9rem;
+      border: 0;
+      border-radius: .5rem;
+      background: #ffdf59;
+      color: #382334;
+      font: inherit;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #1b1714; color: #fff3d0; }
+      section { background: #272019; }
+    }
+    button:disabled { opacity: .65; }
+    input { display: block; margin: .8rem 0; max-width: 100%; }
+    #result { min-height: 2.5em; }
+  </style>
+</head>
+<body>
+  <h1>喂奶助手</h1>
+  <p id="clock" role="status">正在连接设备…</p>
+  <p id="backup-hint" hidden>要备份记录，请在设备首页长按中键，选择「导出与导入」。</p>
+  <div id="backup-tools" hidden>
+    <section>
+      <h2>导出喂奶记录</h2>
+      <p>文件包含喂奶时间、方式和奶量。出生日期、提醒设置和喂养方案保存在设备上。</p>
+      <a href="/backup" download>下载记录备份</a>
+    </section>
+    <section>
+      <h2>导入喂奶记录</h2>
+      <label for="file">选择 .wnbak 备份文件</label>
+      <input id="file" type="file" accept=".wnbak,application/octet-stream">
+      <button id="upload" type="button">发送到设备</button>
+      <p id="result" role="status"></p>
+    </section>
+  </div>
+  <script>
+    const clock = document.querySelector('#clock');
+    const backupTools = document.querySelector('#backup-tools');
+    const backupHint = document.querySelector('#backup-hint');
+    const file = document.querySelector('#file');
+    const button = document.querySelector('#upload');
+    const result = document.querySelector('#result');
+
+    async function openSession() {
+      let session;
+      try {
+        const response = await fetch('/session');
+        if (!response.ok) {
+          clock.textContent = await response.text();
+          return;
+        }
+        session = await response.json();
+        if (session.clock) {
+          clock.textContent = '正在同步本机时间…';
+          const now = new Date();
+          const localMillis = now.getTime() - now.getTimezoneOffset() * 60000 - Date.UTC(2020, 0, 1);
+          const sync = await fetch('/clock', {
+            method: 'POST',
+            body: String(localMillis),
+            headers: { 'X-Passport-Transfer': '1' },
+          });
+          clock.textContent = await sync.text();
+        } else {
+          clock.hidden = true;
+        }
+      } catch {
+        clock.textContent = '连接中断，请查看设备屏幕，或重新打开网页';
+      }
+      if (session) {
+        backupTools.hidden = !session.backup;
+        backupHint.hidden = session.backup;
+      }
+    }
+
+    button.onclick = async () => {
+      if (!file.files.length) {
+        result.textContent = '请先选择备份文件';
+        return;
+      }
+      button.disabled = true;
+      result.textContent = '正在发送…';
+      try {
+        const response = await fetch('/restore', {
+          method: 'POST',
+          body: file.files[0],
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-Passport-Transfer': '1',
+          },
+        });
+        result.textContent = await response.text();
+        button.disabled = response.ok;
+      } catch {
+        result.textContent = '连接中断，请查看设备是否收到备份';
+        button.disabled = false;
+      }
+    };
+
+    openSession();
+  </script>
+</body>
+</html>

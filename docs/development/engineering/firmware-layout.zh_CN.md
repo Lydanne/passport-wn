@@ -4,8 +4,9 @@
 
 # 固件布局
 
-本仓库是供用户自定义固件使用的最小基础示例，目标为带 8 MB Flash 的
-ESP32-C3。默认布局不预留产品专用身份、OTA 或未使用的数据分区。
+FoloToy AI Passport 基线以带 8 MB Flash 的 ESP32-C3 为目标。上游默认布局
+没有产品身份、OTA 或预留数据分区。本派生仓库增加了喂奶数据分区，见
+[应用布局及更新偏移](../../assets/feeding-assistant-guide.zh_CN.md#构建与刷写)。
 
 ## 默认布局
 

@@ -24,12 +24,15 @@
 `python3 tools/build_movement_fonts.py --font /path/to/NotoSansCJKsc-Regular.otf` 重新生成，
 再运行 `python3 tools/build_movement_fonts.py --check` 检查生成字库覆盖范围。
 
+喂奶助手使用同一授权字体生成独立的 16 px 和 24 px 子集，两种字号均覆盖应用与界面的固定文案。使用相同转换器运行 `python3 tools/build_feeding_fonts.py --font /path/to/NotoSansCJKsc-Regular.otf` 重新生成，或传入 `--check` 核对字符覆盖。
+
 ## 图片（images）
 
 可复用的源图与生成的显示资产放在 `images/`。
 
 | 文件 | 尺寸与格式 | 用途与来源 |
 | --- | --- | --- |
+| [`images/feeding_plum.svg`](images/feeding_plum.svg) | 32 × 32，SVG | 喂养参考页使用的原创 SVG。通过 `rsvg-convert` 渲染后，将透明 PNG 索引为 16 色，再用 LVGL 9.5 的 `LVGLImage.py --ofmt C --cf I4 --name feeding_plum` 生成 [`feeding_plum.c`](images/feeding_plum.c)，头文件使用本项目的 `"lvgl.h"`。固件中的索引像素及调色板共占 576 字节。 |
 | [`images/home.jpg`](images/home.jpg) | 3840 × 2160，JPEG | 嵌入中英文项目 README 的产品主图，突出 AI Passport 产品形象与开放、人人可创作的理念。 |
 | [`images/readme-hardware-specs.png`](images/readme-hardware-specs.png) | 2172 × 724，PNG RGBA | 保留为可选技术参考图，不再用于首页主视觉。于 2026-09-17 使用内置图像生成工具为本仓库生成；已根据文档中的硬件能力契约核对图中的六项标签与参数。 |
 | [`images/logo-wordmark.png`](images/logo-wordmark.png) | 1648 × 336，PNG RGBA | 从仓库原始 `images/logo.png` 中精确裁切并去除背景的黑色字标；用于中英文项目 README 的浅色主题。 |

@@ -1,34 +1,11 @@
 #include "movement_backup.h"
 
+#include "backup_format.h"
+
 #include <stdlib.h>
 #include <string.h>
 
 static const uint8_t magic[] = {'P', 'A', 'S', 'S', 'T', 'D', 1, 0};
-
-static uint32_t read_u32(const uint8_t *in)
-{
-    return (uint32_t)in[0] | (uint32_t)in[1] << 8 |
-           (uint32_t)in[2] << 16 | (uint32_t)in[3] << 24;
-}
-
-static void write_u32(uint8_t *out, uint32_t value)
-{
-    for (unsigned byte = 0; byte < 4; ++byte) {
-        out[byte] = (uint8_t)(value >> (byte * 8));
-    }
-}
-
-static uint32_t crc32(const uint8_t *data, size_t size)
-{
-    uint32_t crc = UINT32_MAX;
-    for (size_t i = 0; i < size; ++i) {
-        crc ^= data[i];
-        for (unsigned bit = 0; bit < 8; ++bit) {
-            crc = (crc >> 1) ^ ((crc & 1) ? UINT32_C(0xedb88320) : 0);
-        }
-    }
-    return ~crc;
-}
 
 static uint32_t in_entry_order(const movement_log_t *log, unsigned index)
 {
@@ -48,11 +25,11 @@ bool movement_backup_write(const movement_log_t *log, uint8_t *data, size_t size
     }
     uint8_t *payload = data + MOVEMENT_BACKUP_HEADER_SIZE;
     memcpy(data, magic, sizeof(magic));
-    write_u32(data + 8, log->count);
+    backup_write_u32(data + 8, log->count);
     for (unsigned i = 0; i < log->count; ++i) {
-        write_u32(payload + 4 * i, in_entry_order(log, i));
+        backup_write_u32(payload + 4 * i, in_entry_order(log, i));
     }
-    write_u32(data + 12, crc32(payload, size - MOVEMENT_BACKUP_HEADER_SIZE));
+    backup_write_u32(data + 12, backup_crc32(payload, size - MOVEMENT_BACKUP_HEADER_SIZE));
     return true;
 }
 
@@ -62,19 +39,19 @@ bool movement_backup_read(const uint8_t *data, size_t size, uint32_t *stamps,
     if (size < MOVEMENT_BACKUP_HEADER_SIZE || memcmp(data, magic, sizeof(magic))) {
         return false;
     }
-    uint32_t entries = read_u32(data + 8);
+    uint32_t entries = backup_read_u32(data + 8);
     if (entries > MOVEMENT_CAPACITY || entries > capacity ||
         size != MOVEMENT_BACKUP_HEADER_SIZE + 4 * entries) {
         return false;
     }
     const uint8_t *payload = data + MOVEMENT_BACKUP_HEADER_SIZE;
-    if (crc32(payload, size - MOVEMENT_BACKUP_HEADER_SIZE) != read_u32(data + 12)) {
+    if (backup_crc32(payload, size - MOVEMENT_BACKUP_HEADER_SIZE) != backup_read_u32(data + 12)) {
         return false;
     }
     // The destination may start at the input buffer. Decoded entries are
     // written behind the portion of the payload still being read.
     for (unsigned i = 0; i < entries; ++i) {
-        uint32_t stamp = read_u32(payload + 4 * i);
+        uint32_t stamp = backup_read_u32(payload + 4 * i);
         if (!movement_stamp_valid(stamp)) {
             return false;
         }

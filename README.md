@@ -1,15 +1,19 @@
 **简体中文** · [English](README.en.md)
 
-# passport-wn
+# 喂奶助手
 
-## 喂奶助手
+FoloToy AI Passport 上的离线喂奶日志和提醒。首页显示下次提醒倒计时、上次喂奶和电量。短按中键就能记一笔，奶量和喂养方式可稍后补填。
 
-面向 FoloToy AI Passport 的离线喂奶助手项目。首版目标是在设备上记录每次喂奶、查看历史、从首页看到下次提醒并到点响铃，再按所选喂养方案查看参考奶量和冲调用水温度。
+![正常倒计时、提醒待确认和暗黑跨日的三个首页](docs/assets/feeding-assistant/home-screens.png)
 
-当前固件是继承的胎动助手开发基线。BSP、按键、显示、音频、校时、低功耗和本地存储实现可用于喂奶助手开发。[源项目 passport-td](https://github.com/Lydanne/passport-td)
+## 快速开始
 
-## 开始开发
+1. 开机后，手机加入屏幕显示的 `Passport-WN-…` 热点对时。首页时间待确认时，也可以短按中键手动校时。
+2. 在亮屏首页短按中键保存喂奶时间。提示「下键补填」时，按下键可直达刚记的记录。
+3. 按上键看七日趋势与时段分布。长按中键进菜单，可设置提醒、查看喂养参考及导出喂奶记录。
 
-1. 阅读 [AGENTS.md](AGENTS.md) 和 [平台文档](docs/README.md)。
-2. 运行 `python3 tools/install_passport_skills.py --check`。缺少项目 Skill 时，使用同一脚本的 `--install` 安装。
-3. 在 Codex 打开本项目，使用 [喂奶助手开发提示词](docs/assets/feeding-assistant-prompt.zh_CN.md)。其中列出了页面、按键、提醒、奶量与水温的依据，以及验收步骤。
+[图文使用指南](docs/assets/feeding-assistant-guide.zh_CN.md) · [开发需求](docs/assets/feeding-assistant-prompt.zh_CN.md)
+
+## 固件
+
+用 ESP-IDF 5.5.3 运行 `./tools/validate.sh`。已校验的合并固件为 `build/FoloToy-AI-Passport-full.bin`，写入地址为 `0x0`。更新已有设备前，请核对分区布局，并按指南选择保留记录的应用分区刷写方式。[构建、刷写与真机验收](docs/assets/feeding-assistant-guide.zh_CN.md#构建与刷写)

@@ -52,7 +52,7 @@ it anything—from a pocket companion to something no one has imagined yet.
 | Explore the board or contribute | [Hardware guide](/docs/hardware-design/AI_HARDWARE_DEVELOPMENT_GUIDE.md) · [Contributing](/.github/CONTRIBUTING.md) |
 
 > [!IMPORTANT]
-> `main` is a minimal, runnable **hardware-test baseline**, not a finished application.
+> This fork's `main` builds [Feeding Assistant](/docs/assets/feeding-assistant-guide.md). FoloToy's upstream `main` provides the hardware-test baseline.
 > Derivative applications must design their own UI; the current demo test menu and
 > screens must not be reused. BSP APIs and non-UI logic remain reusable.
 
@@ -60,14 +60,14 @@ it anything—from a pocket companion to something no one has imagined yet.
 
 1. Open the repository in your AI coding tool and have it read [`AGENTS.md`](/AGENTS.md).
 2. Let it check and install the [five required skills](/skills/README.md), with any permissions your environment requires.
-3. Describe what you want to build. Start from `main` on a new `feature/*` branch.
+3. Describe what you want to build. Create a `feature/*` branch from this fork for a feeding-assistant derivative, or start from FoloToy upstream for the hardware baseline.
 
 Copy this prompt and adapt it to your idea:
 
 ```text
 Build an offline habit-tracking application for FoloToy AI Passport.
 Use the three physical buttons and the 240×320 display, and preserve records across power loss.
-Start from `main`, create a `feature/*` branch, and develop the application there.
+Start from the selected baseline and develop the application on a `feature/*` branch.
 Follow AGENTS.md and docs/hardware-design/AI_HARDWARE_DEVELOPMENT_GUIDE.md.
 Inspect relevant demo branches and docs/reference/ application archives first.
 Keep hardware logic in components/bsp and application logic in main.
@@ -103,9 +103,9 @@ When details are omitted, the assistant may choose conservative defaults that do
 
 ## Demo branches are design cases, not a feature pile
 
-Each `demo/*` branch evolves the baseline into an independent application. The branches demonstrate how specific problems were solved. New applications should normally branch from `main` and consult relevant examples instead of merging multiple demos wholesale.
+Each `demo/*` branch evolves the baseline into an independent application. The branches demonstrate how specific problems were solved. New applications should normally branch from the hardware baseline and consult relevant examples instead of merging multiple demos wholesale.
 
-The menu and `demo_*.c` pages on `main` are hardware-capability tests, not an application UI. Every derivative application must redesign and implement its own screens and interaction flow; using the current test menu, screens, or visual shell is prohibited. Renaming or recoloring them does not satisfy this requirement. BSP APIs, ordinary LVGL widgets, lifecycle patterns, and isolated logic may still be reused. See the [mandatory UI redesign rule](/docs/development/ai-guide.md#mandatory-ui-redesign-for-derivative-applications); maintenance of the baseline hardware-test demo itself is a separate task.
+The hardware-baseline menu and `demo_*.c` pages are hardware-capability tests, not an application UI. Every derivative application must redesign and implement its own screens and interaction flow; using the current test menu, screens, or visual shell is prohibited. Renaming or recoloring them does not satisfy this requirement. BSP APIs, ordinary LVGL widgets, lifecycle patterns, and isolated logic may still be reused. See the [mandatory UI redesign rule](/docs/development/ai-guide.md#mandatory-ui-redesign-for-derivative-applications); maintenance of the baseline hardware-test demo itself is a separate task.
 
 | Branch | Application | Patterns worth reusing |
 | --- | --- | --- |
@@ -118,7 +118,7 @@ The menu and `demo_*.c` pages on `main` are hardware-capability tests, not an ap
 <details>
 <summary><strong>Explore a demo and create your application branch</strong></summary>
 
-Inspect an example without switching the current working tree:
+In the hardware-baseline repository, inspect an example without switching the working tree.
 
 ```bash
 git branch -r --list 'origin/demo/*'
@@ -126,14 +126,14 @@ git diff main...origin/demo/tetris-game -- main components tests
 git show origin/demo/tetris-game:main/demo_tetris.c
 ```
 
-Start a new application. This repository hosts several independent projects on one baseline: after starting from `main`, create a `feature/*` branch and develop the application there — do not develop directly on `main`. Each project's final branch is `feature/*` (e.g. `feature/my-passport-app`), kept separate so `main` stays a clean upstream baseline and the projects do not entangle.
+In the hardware-baseline repository, start an independent application on a `feature/*` branch so it can be built separately.
 
 ```bash
 git switch main
 git switch -c feature/my-passport-app
 ```
 
-Example branches may change the same menu, configuration, or driver in incompatible ways. Understand the differences before extracting a state model, asset pipeline, or concurrency pattern. Code appearing in an example branch is not automatically part of the current `main` BSP contract.
+Example branches may change the same menu, configuration, or driver in incompatible ways. Understand the differences before extracting a state model, asset pipeline, or concurrency pattern. Code appearing in an example branch is not automatically part of the current BSP contract.
 
 </details>
 
@@ -141,14 +141,14 @@ Example branches may change the same menu, configuration, or driver in incompati
 
 **ESP32-C3 · 8 MB Flash · no PSRAM · 240 × 320 display · three physical buttons**
 
-The default layout contains only **NVS, PHY data, and one factory application**
+The upstream layout contains only **NVS, PHY data, and one factory application**
 spanning the remaining Flash. User firmware may use another valid 8 MB layout.
 See [firmware layout](development/engineering/firmware-layout.md).
 
 <details>
 <summary><strong>Expand the capability table</strong> — interfaces, limits, and implementation details</summary>
 
-The table below describes the application capabilities implemented by the current `main` branch. It is not a list of everything that might be possible according to the chip datasheet.
+The table lists BSP interfaces and hardware-baseline examples. For the app's hotspot, reminders, and standby behavior, see the [Feeding Assistant guide](/docs/assets/feeding-assistant-guide.md).
 
 | Capability | Confirmed implementation | Application interface | Boundaries that must be respected |
 | --- | --- | --- | --- |
@@ -164,7 +164,7 @@ The table below describes the application capabilities implemented by the curren
 
 All pins, addresses, panel parameters, and button voltage windows are defined only in [`components/bsp/include/bsp_pins.h`](/components/bsp/include/bsp_pins.h). Application code must not duplicate these constants. See the [AI Hardware Development Guide](/docs/hardware-design/AI_HARDWARE_DEVELOPMENT_GUIDE.md) for the complete pin map, panel initialization, ADC thresholds, I2C addressing rules, audio clocks, and memory details.
 
-Applications may also use ESP-IDF timers, FreeRTOS tasks, and internal Flash/NVS; the Pomodoro branch contains an NVS example. Wi-Fi and Bluetooth LE remain ESP-IDF application services rather than BSP APIs: their menu pages initialize each stack only while open and release it on exit. `demo/claude-buddy-port` remains a fuller BLE application architecture reference, not a substitute for measuring the current board's antenna, RF performance, power consumption, and coexistence behavior.
+Applications may also use ESP-IDF timers, FreeRTOS tasks, and internal Flash/NVS; the Pomodoro branch contains an NVS example. Wi-Fi and Bluetooth LE remain ESP-IDF application services rather than BSP APIs: the baseline examples initialize each stack while its menu page is open and release it on exit. `demo/claude-buddy-port` remains a fuller BLE application architecture reference, not a substitute for measuring the current board's antenna, RF performance, power consumption, and coexistence behavior.
 
 ### Capabilities outside the current contract
 
@@ -183,13 +183,13 @@ in `main`. Keep that boundary when building your own firmware.
 ```text
 components/bsp/include/  Public BSP APIs and bsp_pins.h hardware facts
 components/bsp/src/      Display, button, audio, battery, and shared-I2C implementations
-main/                    Minimal menu, LVGL UI, and independent hardware demo pages
+main/                    Feeding Assistant, LVGL UI, and reference hardware demos
 tests/                   Lightweight logic tests that can run without hardware
 tools/                   Shared local/CI validation and firmware verification scripts
 docs/                    Project docs, changelog, engineering/contribution rules, and design references
 .github/                 GitHub community files, PR template, issue forms, and CI workflows
 sdkconfig.defaults       ESP32-C3, USB console, Flash, and LVGL defaults
-partitions.csv           Minimal default: NVS, PHY data, and one factory application
+partitions.csv           NVS, PHY data, factory application, and feeding-data NVS
 dependencies.lock        Reproducible ESP-IDF Managed Component resolution
 AGENTS.md / AGENTS.zh_CN.md  Mandatory AI-agent entry point (English / Simplified Chinese)
 LICENSE                  Repository license
@@ -204,6 +204,7 @@ provide reference material. Choose the entry that matches your task.
 
 | Resource | What you will find |
 | --- | --- |
+| [Feeding Assistant](/docs/assets/feeding-assistant-guide.md) | User guide, screen legend, backups, flashing, and device acceptance |
 | [Development](/docs/development/README.md) | AI workflow, engineering conventions, CI, and release guidance |
 | [AI skills](/skills/README.md) | Development, environment setup, builds, device testing, and debugging |
 | [Hardware](/docs/hardware-design/README.md) | Board facts, interface boundaries, acceptance checklists, and troubleshooting |

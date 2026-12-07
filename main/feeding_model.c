@@ -1,0 +1,523 @@
+#include "feeding_model.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+_Static_assert(sizeof(feeding_record_t) == 16, "NVS record layout");
+_Static_assert(sizeof(feeding_plan_t) == 36, "NVS plan layout");
+_Static_assert(sizeof(feeding_settings_t) == 16, "NVS settings layout");
+_Static_assert(offsetof(feeding_data_t, records) == 256, "NVS record offset");
+_Static_assert(sizeof(feeding_data_t) == 16640, "NVS snapshot layout");
+
+// The CDC's first-days example has no exact cutoff. Limit automation to the
+// first three civil dates and resume the first-months example at one full month.
+enum { FORMULA_FIRST_DAYS = 3 };
+
+void feeding_defaults(feeding_data_t *data)
+{
+    memset(data, 0, sizeof(*data));
+    data->version = FEEDING_VERSION;
+    // The caregiver explicitly turns reminders on and chooses the interval.
+    data->settings.interval_min = 180;
+    data->settings.volume = 55;
+    data->settings.month = FEEDING_AGE_UNKNOWN;
+    data->next_id = 1;
+}
+
+bool feeding_record_valid(feeding_record_t record)
+{
+    return movement_stamp_valid(record.stamp) && record.ml <= FEEDING_MAX_ML &&
+           record.type < FEED_TYPE_COUNT && !record.reserved;
+}
+
+static bool reference_valid(const char reference[FEEDING_SOURCE_CHARS + 1])
+{
+    for (unsigned i = 0; i <= FEEDING_SOURCE_CHARS; ++i) {
+        unsigned char c = reference[i];
+        if (!c) {
+            return true;
+        }
+        if (c < 32 || c > 126) {
+            return false;
+        }
+    }
+    return false;
+}
+
+static bool has_reference(const char *reference)
+{
+    return reference[strspn(reference, " ")] != '\0';
+}
+
+static bool water_compatible(const feeding_plan_t *plan)
+{
+    // WHO household guidance and the Chinese national consumer guidance use >=70 C.
+    // CDC routine guidance defers to the product label with safe water, from two months.
+    switch (plan->basis) {
+    case FEED_BASIS_WHO:
+    case FEED_BASIS_CHINA:
+        return plan->water_c >= 70;
+    case FEED_BASIS_CDC:
+        return plan->from_month >= 2;
+    default:
+        return false;
+    }
+}
+
+bool feeding_plan_valid(const feeding_plan_t *plan)
+{
+    if (plan->status >= FEED_PLAN_STATUS_COUNT || plan->type >= FEED_PLAN_TYPE_COUNT ||
+        plan->from_month > plan->through_month || plan->through_month > FEEDING_MAX_AGE ||
+        plan->min_ml > plan->max_ml || plan->max_ml > FEEDING_MAX_ML ||
+        (!!plan->min_ml != !!plan->max_ml) || plan->water_c > 99 ||
+        plan->basis >= FEED_BASIS_COUNT || !movement_stamp_valid(plan->checked_on) ||
+        plan->checked_on % MOVEMENT_DAY || !reference_valid(plan->reference)) {
+        return false;
+    }
+    if (plan->status != FEED_PLAN_VERIFIED) {
+        return true;
+    }
+    return plan->type != FEED_TYPE_UNKNOWN && has_reference(plan->reference) &&
+           (plan->max_ml || plan->water_c || plan->interval_units) &&
+           (!plan->water_c || (plan->type == FEED_TYPE_POWDER && water_compatible(plan)));
+}
+
+bool feeding_validate(const feeding_data_t *data)
+{
+    const feeding_settings_t *settings = &data->settings;
+    if (data->version != FEEDING_VERSION || !movement_stamp_valid(data->clock_seed) ||
+        !data->next_id || data->count > FEEDING_CAPACITY || data->head >= FEEDING_CAPACITY ||
+        data->next_settled >= FEEDING_SETTLED_SLOTS || data->record_silent > 1 ||
+        data->record_guard_disabled > 1 || data->birth.age_automatic > 1 ||
+        data->birth.interval_mode >= FEED_INTERVAL_MODE_COUNT ||
+        (data->birth.birth_day && !movement_stamp_valid((data->birth.birth_day - 1u) * MOVEMENT_DAY)) ||
+        !movement_stamp_valid(settings->first_at) || settings->volume > 100 ||
+        settings->enabled > 1 || settings->special > 1 || settings->dark > 1 ||
+        settings->interval_min < FEEDING_MIN_INTERVAL || settings->interval_min > FEEDING_MAX_INTERVAL ||
+        (settings->month > FEEDING_MAX_AGE && settings->month != FEEDING_AGE_UNKNOWN) ||
+        settings->pattern >= FEED_PATTERN_COUNT ||
+        (settings->formula_type != FEED_TYPE_UNKNOWN && settings->formula_type != FEED_TYPE_POWDER &&
+         settings->formula_type != FEED_TYPE_LIQUID)) {
+        return false;
+    }
+    for (unsigned i = 0; i < data->count; ++i) {
+        const feeding_record_t *record = feeding_record_at(data, i);
+        if (!record->id || !feeding_record_valid(*record)) {
+            return false;
+        }
+    }
+    for (unsigned i = 0; i < FEEDING_PLAN_SLOTS; ++i) {
+        if (!feeding_plan_valid(&data->plans[i])) {
+            return false;
+        }
+    }
+    for (unsigned i = 0; i < FEEDING_SETTLED_SLOTS; ++i) {
+        if (!movement_stamp_valid(data->settled[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+feeding_age_t feeding_birth_age(uint16_t birth_day, bool clock_valid, uint32_t now)
+{
+    feeding_age_t age = {.from_birth = true};
+    unsigned today = now / MOVEMENT_DAY;
+    if (!clock_valid || !movement_stamp_valid(now) || !birth_day || birth_day - 1u > today) {
+        return age;
+    }
+    movement_date_t birth = movement_date_decode((birth_day - 1u) * MOVEMENT_DAY);
+    movement_date_t current = movement_date_decode(today * MOVEMENT_DAY);
+    int months = (current.year - birth.year) * 12 + current.month - birth.month;
+    // Use the last day of a shorter month as the monthly anniversary.
+    movement_date_t anniversary = {current.year, current.month, 1, 0, 0, 0};
+    movement_date_adjust(&anniversary, MOVEMENT_DATE, -1);
+    if (current.day < birth.day && current.day < anniversary.day) {
+        --months;
+    }
+    age.months = months;
+    age.days = today - (birth_day - 1u);
+    age.known = true;
+    return age;
+}
+
+feeding_age_t feeding_age(const feeding_settings_t *settings, feeding_birth_settings_t birth,
+                          bool clock_valid, uint32_t now)
+{
+    if (birth.age_automatic) {
+        return feeding_birth_age(birth.birth_day, clock_valid, now);
+    }
+    return (feeding_age_t){.months = settings->month, .known = settings->month != FEEDING_AGE_UNKNOWN};
+}
+
+feeding_type_t feeding_plan_type(const feeding_settings_t *settings)
+{
+    switch (settings->pattern) {
+    case FEED_PATTERN_NURSING: return FEED_TYPE_NURSING;
+    case FEED_PATTERN_EXPRESSED: return FEED_TYPE_EXPRESSED;
+    case FEED_PATTERN_MIXED: return FEED_TYPE_MIXED;
+    case FEED_PATTERN_FORMULA: return settings->formula_type;
+    default: return FEED_TYPE_UNKNOWN;
+    }
+}
+
+static const feeding_plan_t *matched_plan(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
+                                          feeding_type_t type, unsigned months, bool *ambiguous)
+{
+    const feeding_plan_t *match = NULL;
+    for (unsigned i = 0; i < FEEDING_PLAN_SLOTS; ++i) {
+        const feeding_plan_t *plan = &plans[i];
+        if (plan->status == FEED_PLAN_EMPTY || plan->type != type ||
+            months < plan->from_month || months > plan->through_month) {
+            continue;
+        }
+        if (match || plan->status != FEED_PLAN_VERIFIED || !feeding_plan_valid(plan)) {
+            *ambiguous = true;
+            return NULL;
+        }
+        match = plan;
+    }
+    return match;
+}
+
+feeding_reference_t feeding_reference(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
+                                      const feeding_settings_t *settings, feeding_age_t age)
+{
+    feeding_reference_t result = {0};
+    if (settings->special || !age.known) {
+        return result;
+    }
+    feeding_type_t type = feeding_plan_type(settings);
+    if (type != FEED_TYPE_UNKNOWN) {
+        result.plan = matched_plan(plans, type, age.months, &result.ambiguous);
+        result.show_amount = result.plan && result.plan->max_ml;
+    }
+    if (settings->formula_type == FEED_TYPE_POWDER) {
+        bool ambiguous_product = false;
+        const feeding_plan_t *product = type == FEED_TYPE_POWDER ? result.plan
+            : matched_plan(plans, FEED_TYPE_POWDER, age.months, &ambiguous_product);
+        if (product && product->water_c) {
+            result.preparation = product;
+        }
+    }
+    return result;
+}
+
+feeding_guide_t feeding_guide(const feeding_settings_t *settings, feeding_age_t age)
+{
+    if (settings->special) {
+        return FEED_GUIDE_SPECIAL;
+    }
+    unsigned month = age.months;
+    if (!age.known || settings->pattern == FEED_PATTERN_UNKNOWN) {
+        return FEED_GUIDE_UNSET;
+    }
+    if (month > FEEDING_MAX_AGE) {
+        return FEED_GUIDE_OUT_OF_RANGE;
+    }
+    if (settings->pattern == FEED_PATTERN_MIXED) {
+        return FEED_GUIDE_MIXED;
+    }
+    if (settings->pattern == FEED_PATTERN_NURSING) {
+        if (month == 0 && (!age.from_birth || age.days < 21)) {
+            return FEED_GUIDE_NURSING_NEWBORN;
+        }
+        return month < 6 ? FEED_GUIDE_NURSING_EARLY : FEED_GUIDE_NURSING_LATER;
+    }
+    if (month < 6) {
+        if (settings->pattern == FEED_PATTERN_EXPRESSED) {
+            return FEED_GUIDE_BOTTLED;
+        }
+        if (month == 0) {
+            return age.from_birth && age.days < FORMULA_FIRST_DAYS
+                       ? FEED_GUIDE_FORMULA_NEWBORN : FEED_GUIDE_FORMULA_FIRST_MONTH;
+        }
+        if (month == 1) {
+            return FEED_GUIDE_FORMULA_MONTH_ONE;
+        }
+        return month == 3 ? FEED_GUIDE_MILK_THREE : FEED_GUIDE_FORMULA_EARLY;
+    }
+
+    // The national assessment guide specifies checkpoints. Keep neighbouring months independent.
+    switch (month) {
+    case 6: return FEED_GUIDE_MILK_SIX;
+    case 8: return FEED_GUIDE_MILK_EIGHT;
+    case 12: return FEED_GUIDE_MILK_TWELVE;
+    case 18:
+    case 24: return FEED_GUIDE_MILK_EIGHTEEN_OR_TWENTY_FOUR;
+    default: return month < 12 ? FEED_GUIDE_COMPLEMENTARY : FEED_GUIDE_TODDLER;
+    }
+}
+
+unsigned feeding_interval_minutes(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
+                                  const feeding_settings_t *settings, feeding_birth_settings_t birth,
+                                  bool clock_valid, uint32_t now)
+{
+    if (birth.interval_mode == FEED_INTERVAL_MANUAL) {
+        return settings->interval_min;
+    }
+    feeding_age_t age = feeding_birth_age(birth.birth_day, clock_valid, now);
+    if (!age.known || settings->special) {
+        return 0;
+    }
+    if (birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA && settings->pattern != FEED_PATTERN_FORMULA) {
+        return 0;
+    }
+    feeding_reference_t reference = feeding_reference(plans, settings, age);
+    if (reference.plan && reference.plan->interval_units) {
+        return reference.plan->interval_units * FEEDING_PLAN_INTERVAL_UNIT;
+    }
+    if (birth.interval_mode != FEED_INTERVAL_AUTO_FORMULA || reference.ambiguous ||
+        settings->formula_type == FEED_TYPE_UNKNOWN) {
+        return 0;
+    }
+    if (age.days < FORMULA_FIRST_DAYS) {
+        return 120;
+    }
+    return age.months >= 1 && age.months < 6 ? 180 : 0;
+}
+
+static unsigned record_slot(const feeding_data_t *data, unsigned index)
+{
+    return (data->head + FEEDING_CAPACITY - 1 - index) % FEEDING_CAPACITY;
+}
+
+const feeding_record_t *feeding_record_at(const feeding_data_t *data, unsigned index)
+{
+    return index < data->count ? &data->records[record_slot(data, index)] : NULL;
+}
+
+const feeding_record_t *feeding_find_record(const feeding_data_t *data, uint64_t id, unsigned *index)
+{
+    for (unsigned i = 0; id && i < data->count; ++i) {
+        const feeding_record_t *record = feeding_record_at(data, i);
+        if (record->id == id) {
+            if (index) {
+                *index = i;
+            }
+            return record;
+        }
+    }
+    return NULL;
+}
+
+const feeding_record_t *feeding_latest_through(const feeding_data_t *data, uint32_t now)
+{
+    const feeding_record_t *latest = NULL;
+    for (unsigned i = 0; i < data->count; ++i) {
+        const feeding_record_t *record = feeding_record_at(data, i);
+        if (record->stamp <= now && (!latest || record->stamp > latest->stamp)) {
+            latest = record;
+        }
+    }
+    return latest;
+}
+
+const feeding_record_t *feeding_latest(const feeding_data_t *data)
+{
+    return feeding_latest_through(data, UINT32_MAX);
+}
+
+unsigned feeding_record_wait(const feeding_data_t *data, uint32_t stamp)
+{
+    if (data->record_guard_disabled) {
+        return 0;
+    }
+    const feeding_record_t *last = feeding_latest_through(data, stamp);
+    if (!last || stamp - last->stamp >= FEEDING_RECORD_COOLDOWN) {
+        return 0;
+    }
+    return FEEDING_RECORD_COOLDOWN - (stamp - last->stamp);
+}
+
+bool feeding_append(feeding_data_t *data, feeding_record_t record)
+{
+    if (!feeding_record_valid(record)) {
+        return false;
+    }
+    if (record.id) {
+        if (feeding_find_record(data, record.id, NULL)) {
+            return false;
+        }
+    } else {
+        do {
+            record.id = data->next_id++;
+            if (!data->next_id) {
+                data->next_id = 1;
+            }
+        } while (feeding_find_record(data, record.id, NULL));
+    }
+    data->records[data->head] = record;
+    data->head = (data->head + 1) % FEEDING_CAPACITY;
+    if (data->count < FEEDING_CAPACITY) {
+        ++data->count;
+    }
+    return true;
+}
+
+bool feeding_update(feeding_data_t *data, unsigned index, feeding_record_t record)
+{
+    if (index >= data->count || !feeding_record_valid(record)) {
+        return false;
+    }
+    unsigned slot = record_slot(data, index);
+    record.id = data->records[slot].id;
+    data->records[slot] = record;
+    return true;
+}
+
+bool feeding_undo(feeding_data_t *data)
+{
+    if (!data->count) {
+        return false;
+    }
+    data->head = record_slot(data, 0);
+    data->records[data->head] = (feeding_record_t){0};
+    --data->count;
+    return true;
+}
+
+void feeding_clear_records(feeding_data_t *data)
+{
+    memset(data->records, 0, sizeof(data->records));
+    data->head = 0;
+    data->count = 0;
+    memset(data->settled, 0, sizeof(data->settled));
+    data->next_settled = 0;
+    data->settings.first_at = 0;
+}
+
+void feeding_week(const feeding_data_t *data, int end_day, feeding_day_t days[7])
+{
+    memset(days, 0, 7 * sizeof(*days));
+    for (unsigned i = 0; i < data->count; ++i) {
+        const feeding_record_t *record = feeding_record_at(data, i);
+        int age = end_day - (int)(record->stamp / MOVEMENT_DAY);
+        if (age >= 0 && age < 7) {
+            feeding_day_t *day = &days[6 - age];
+            ++day->count;
+            day->known_count += record->ml != 0;
+            day->total_ml += record->ml;
+        }
+    }
+}
+
+feeding_hours_t feeding_hours(const feeding_data_t *data, int day)
+{
+    feeding_hours_t stats = {0};
+    for (unsigned i = 0; i < data->count; ++i) {
+        uint32_t stamp = feeding_record_at(data, i)->stamp;
+        if ((int)(stamp / MOVEMENT_DAY) != day) {
+            continue;
+        }
+        if (!stats.total || stamp < stats.first) {
+            stats.first = stamp;
+        }
+        if (!stats.total || stamp > stats.last) {
+            stats.last = stamp;
+        }
+        ++stats.total;
+        ++stats.counts[stamp % MOVEMENT_DAY / MOVEMENT_HOUR];
+    }
+    for (unsigned hour = 0; hour < MOVEMENT_HOURS_PER_DAY; ++hour) {
+        if (stats.counts[hour] > stats.peak) {
+            stats.peak = stats.counts[hour];
+            stats.peak_hour = hour;
+            stats.peak_slots = 1;
+        } else if (stats.counts[hour] && stats.counts[hour] == stats.peak) {
+            ++stats.peak_slots;
+        }
+    }
+    return stats;
+}
+
+bool feeding_adjacent_day(const feeding_data_t *data, int day, int direction, int *result)
+{
+    int nearest = direction < 0 ? -1 : INT32_MAX;
+    for (unsigned i = 0; i < data->count; ++i) {
+        int candidate = (int)(feeding_record_at(data, i)->stamp / MOVEMENT_DAY);
+        if (direction < 0 ? candidate < day && candidate > nearest
+                          : candidate > day && candidate < nearest) {
+            nearest = candidate;
+        }
+    }
+    if (nearest < 0 || nearest == INT32_MAX) {
+        return false;
+    }
+    *result = nearest;
+    return true;
+}
+
+static int compare_record_time(const void *a, const void *b)
+{
+    const feeding_record_t *left = *(const feeding_record_t *const *)a;
+    const feeding_record_t *right = *(const feeding_record_t *const *)b;
+    if (left->stamp != right->stamp) {
+        return left->stamp < right->stamp ? 1 : -1;
+    }
+    return (left->id < right->id) - (left->id > right->id);
+}
+
+unsigned feeding_day_records(const feeding_data_t *data, int day,
+                             const feeding_record_t *records[FEEDING_CAPACITY])
+{
+    unsigned count = 0;
+    for (unsigned i = 0; i < data->count; ++i) {
+        const feeding_record_t *record = feeding_record_at(data, i);
+        if ((int)(record->stamp / MOVEMENT_DAY) == day) {
+            records[count++] = record;
+        }
+    }
+    qsort(records, count, sizeof(*records), compare_record_time);
+    return count;
+}
+
+static uint32_t due_at(const feeding_data_t *data, uint32_t now)
+{
+    if (!data->settings.enabled) {
+        return 0;
+    }
+    // Ignore entries shifted into the future by a backward clock correction.
+    const feeding_record_t *latest = feeding_latest_through(data, now);
+    unsigned minutes = feeding_interval_minutes(data->plans, &data->settings, data->birth, true, now);
+    uint32_t due = latest ? (minutes ? latest->stamp + minutes * 60u : 0) : data->settings.first_at;
+    return movement_stamp_valid(due) ? due : 0;
+}
+
+static bool already_settled(const feeding_data_t *data, uint32_t due)
+{
+    for (unsigned i = 0; i < FEEDING_SETTLED_SLOTS; ++i) {
+        if (data->settled[i] == due) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void feeding_alarm_rebase(feeding_alarm_t *alarm, const feeding_data_t *data,
+                          bool clock_valid, uint32_t now)
+{
+    alarm->due = clock_valid ? due_at(data, now) : 0;
+    alarm->armed = alarm->due > now && !already_settled(data, alarm->due);
+}
+
+feeding_alarm_state_t feeding_alarm_check(const feeding_alarm_t *alarm, uint32_t now)
+{
+    if (!alarm->due) {
+        return FEED_ALARM_NONE;
+    }
+    if (now < alarm->due) {
+        return alarm->armed ? FEED_ALARM_WAITING : FEED_ALARM_SETTLED;
+    }
+    return alarm->armed ? FEED_ALARM_FIRE : FEED_ALARM_DUE;
+}
+
+bool feeding_settle(feeding_data_t *data, uint32_t due)
+{
+    if (!due || !movement_stamp_valid(due) || already_settled(data, due)) {
+        return false;
+    }
+    data->settled[data->next_settled] = due;
+    data->next_settled = (data->next_settled + 1) % FEEDING_SETTLED_SLOTS;
+    return true;
+}

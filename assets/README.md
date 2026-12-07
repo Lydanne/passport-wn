@@ -28,12 +28,15 @@ Regenerate with `python3 tools/build_movement_fonts.py --font /path/to/NotoSansC
 and `lv_font_conv` 1.5.3 in PATH. Run `python3 tools/build_movement_fonts.py --check`
 to verify the generated glyph inventory.
 
+The feeding assistant uses the same licensed source for its own 16 px and 24 px subsets. Its inventory covers the app and UI strings at both sizes. Run `python3 tools/build_feeding_fonts.py --font /path/to/NotoSansCJKsc-Regular.otf` with the same converter to regenerate, or pass `--check` to verify the inventory.
+
 ## Images
 
 Store reusable source images and generated display assets in `images/`.
 
 | File | Dimensions and format | Use and source |
 | --- | --- | --- |
+| [`images/feeding_plum.svg`](images/feeding_plum.svg) | 32 × 32, SVG | Original SVG for the feeding reference. Render with `rsvg-convert`, index the transparent PNG to 16 colors, and use LVGL 9.5 `LVGLImage.py --ofmt C --cf I4 --name feeding_plum` to generate [`feeding_plum.c`](images/feeding_plum.c) and use the project's `"lvgl.h"` include. The firmware uses 576 bytes of indexed pixels and palette data. |
 | [`images/home.jpg`](images/home.jpg) | 3840 × 2160, JPEG | Product hero image embedded in both project README files to foreground AI Passport and its open, maker-oriented identity. |
 | [`images/readme-hardware-specs.png`](images/readme-hardware-specs.png) | 2172 × 724, PNG RGBA | Optional technical infographic retained as a reference asset; it is no longer used as the homepage hero. Generated for this repository with the built-in image generation tool on 2026-09-17; the six labels and values were checked against the documented hardware contract. |
 | [`images/logo-wordmark.png`](images/logo-wordmark.png) | 1648 × 336, PNG RGBA | Transparent black wordmark extracted from the repository's original `images/logo.png`; embedded in both project README files for light backgrounds. |

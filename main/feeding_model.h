@@ -1,0 +1,162 @@
+#pragma once
+
+#include "movement_log.h"
+
+enum {
+    FEEDING_VERSION = 3,
+    FEEDING_CAPACITY = 1024,
+    FEEDING_PLAN_SLOTS = 4,
+    FEEDING_SOURCE_CHARS = 20,
+    FEEDING_SETTLED_SLOTS = 16,
+    FEEDING_AGE_UNKNOWN = 255,
+    FEEDING_MAX_AGE = 36,
+    FEEDING_MAX_ML = 999,
+    FEEDING_RECORD_COOLDOWN = 60,
+    FEEDING_MIN_INTERVAL = 5,
+    FEEDING_MAX_INTERVAL = 1440,
+    FEEDING_PLAN_INTERVAL_UNIT = 5,
+};
+
+typedef enum {
+    FEED_TYPE_UNKNOWN, FEED_TYPE_NURSING, FEED_TYPE_EXPRESSED,
+    FEED_TYPE_POWDER, FEED_TYPE_LIQUID, FEED_TYPE_COUNT,
+    FEED_TYPE_MIXED = FEED_TYPE_COUNT, FEED_PLAN_TYPE_COUNT,
+} feeding_type_t;
+
+typedef enum {
+    FEED_PATTERN_UNKNOWN, FEED_PATTERN_NURSING, FEED_PATTERN_EXPRESSED,
+    FEED_PATTERN_MIXED, FEED_PATTERN_FORMULA, FEED_PATTERN_COUNT,
+} feeding_pattern_t;
+
+typedef enum {
+    FEED_PLAN_EMPTY, FEED_PLAN_PENDING, FEED_PLAN_VERIFIED, FEED_PLAN_CONFLICT,
+    FEED_PLAN_STATUS_COUNT,
+} feeding_plan_status_t;
+
+typedef enum {
+    FEED_BASIS_NONE, FEED_BASIS_WHO, FEED_BASIS_CDC, FEED_BASIS_CHINA, FEED_BASIS_COUNT,
+} feeding_basis_t;
+
+typedef struct {
+    uint32_t stamp;
+    uint16_t ml; // Zero means the amount is unknown.
+    uint8_t type;
+    uint8_t reserved;
+    uint64_t id;
+} feeding_record_t;
+
+typedef struct {
+    uint32_t checked_on; // Local civil date at midnight.
+    uint16_t min_ml, max_ml;
+    uint8_t from_month, through_month;
+    uint8_t type, status;
+    uint8_t water_c, basis;
+    char reference[FEEDING_SOURCE_CHARS + 1]; // Product ID or traceable care plan reference.
+    uint8_t interval_units; // Zero leaves the reminder interval unspecified.
+} feeding_plan_t;
+
+typedef struct {
+    uint32_t first_at;
+    uint16_t interval_min;
+    uint8_t enabled, volume, month, formula_type, special, dark, pattern;
+    uint8_t reserved[3];
+} feeding_settings_t;
+
+typedef enum {
+    FEED_INTERVAL_MANUAL, FEED_INTERVAL_AUTO_PLAN, FEED_INTERVAL_AUTO_FORMULA,
+    FEED_INTERVAL_MODE_COUNT,
+} feeding_interval_mode_t;
+
+typedef struct {
+    uint16_t birth_day; // Local day index plus one. Zero means unset.
+    uint8_t age_automatic, interval_mode;
+} feeding_birth_settings_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t clock_seed;
+    feeding_settings_t settings;
+    feeding_plan_t plans[FEEDING_PLAN_SLOTS];
+    uint32_t settled[FEEDING_SETTLED_SLOTS];
+    uint16_t count, head;
+    uint8_t next_settled;
+    uint8_t record_silent; // A previously reserved zero byte keeps older snapshots audible by default.
+    uint8_t record_guard_disabled; // Zero keeps protection enabled for older snapshots.
+    uint8_t reserved;
+    feeding_birth_settings_t birth;
+    uint64_t next_id;
+    feeding_record_t records[FEEDING_CAPACITY];
+} feeding_data_t;
+
+typedef struct {
+    unsigned months, days;
+    bool known, from_birth;
+} feeding_age_t;
+
+typedef struct {
+    unsigned count, known_count, total_ml;
+} feeding_day_t;
+
+typedef struct {
+    unsigned counts[MOVEMENT_HOURS_PER_DAY];
+    unsigned total, peak, peak_hour, peak_slots;
+    uint32_t first, last;
+} feeding_hours_t;
+
+typedef struct {
+    const feeding_plan_t *plan;
+    const feeding_plan_t *preparation;
+    bool show_amount, ambiguous;
+} feeding_reference_t;
+
+typedef enum {
+    FEED_GUIDE_UNSET, FEED_GUIDE_SPECIAL, FEED_GUIDE_NURSING_NEWBORN,
+    FEED_GUIDE_NURSING_EARLY, FEED_GUIDE_NURSING_LATER, FEED_GUIDE_BOTTLED,
+    FEED_GUIDE_FORMULA_NEWBORN, FEED_GUIDE_FORMULA_MONTH_ONE, FEED_GUIDE_MILK_THREE, FEED_GUIDE_FORMULA_EARLY,
+    FEED_GUIDE_MILK_SIX, FEED_GUIDE_MILK_EIGHT, FEED_GUIDE_MILK_TWELVE,
+    FEED_GUIDE_MILK_EIGHTEEN_OR_TWENTY_FOUR, FEED_GUIDE_COMPLEMENTARY, FEED_GUIDE_TODDLER,
+    FEED_GUIDE_FORMULA_FIRST_MONTH, FEED_GUIDE_OUT_OF_RANGE, FEED_GUIDE_MIXED,
+} feeding_guide_t;
+
+typedef struct {
+    uint32_t due;
+    bool armed;
+} feeding_alarm_t;
+
+typedef enum {
+    FEED_ALARM_NONE, FEED_ALARM_WAITING, FEED_ALARM_DUE, FEED_ALARM_SETTLED,
+    FEED_ALARM_FIRE,
+} feeding_alarm_state_t;
+
+void feeding_defaults(feeding_data_t *data);
+bool feeding_validate(const feeding_data_t *data);
+bool feeding_record_valid(feeding_record_t record);
+bool feeding_plan_valid(const feeding_plan_t *plan);
+feeding_type_t feeding_plan_type(const feeding_settings_t *settings);
+feeding_age_t feeding_birth_age(uint16_t birth_day, bool clock_valid, uint32_t now);
+feeding_age_t feeding_age(const feeding_settings_t *settings, feeding_birth_settings_t birth,
+                          bool clock_valid, uint32_t now);
+feeding_reference_t feeding_reference(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
+                                      const feeding_settings_t *settings, feeding_age_t age);
+feeding_guide_t feeding_guide(const feeding_settings_t *settings, feeding_age_t age);
+unsigned feeding_interval_minutes(const feeding_plan_t plans[FEEDING_PLAN_SLOTS],
+                                  const feeding_settings_t *settings, feeding_birth_settings_t birth,
+                                  bool clock_valid, uint32_t now);
+const feeding_record_t *feeding_record_at(const feeding_data_t *data, unsigned index);
+const feeding_record_t *feeding_find_record(const feeding_data_t *data, uint64_t id, unsigned *index);
+const feeding_record_t *feeding_latest(const feeding_data_t *data);
+const feeding_record_t *feeding_latest_through(const feeding_data_t *data, uint32_t now);
+unsigned feeding_record_wait(const feeding_data_t *data, uint32_t stamp);
+bool feeding_append(feeding_data_t *data, feeding_record_t record);
+bool feeding_update(feeding_data_t *data, unsigned index, feeding_record_t record);
+bool feeding_undo(feeding_data_t *data);
+void feeding_clear_records(feeding_data_t *data);
+void feeding_week(const feeding_data_t *data, int end_day, feeding_day_t days[7]);
+feeding_hours_t feeding_hours(const feeding_data_t *data, int day);
+bool feeding_adjacent_day(const feeding_data_t *data, int day, int direction, int *result);
+unsigned feeding_day_records(const feeding_data_t *data, int day,
+                             const feeding_record_t *records[FEEDING_CAPACITY]);
+void feeding_alarm_rebase(feeding_alarm_t *alarm, const feeding_data_t *data,
+                          bool clock_valid, uint32_t now);
+feeding_alarm_state_t feeding_alarm_check(const feeding_alarm_t *alarm, uint32_t now);
+bool feeding_settle(feeding_data_t *data, uint32_t due);

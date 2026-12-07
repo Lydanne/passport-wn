@@ -2,13 +2,16 @@
 
 # Feeding Assistant Development Prompt
 
-Build an offline feeding assistant for FoloToy AI Passport in `passport-wn`. It should help caregivers log feeds quickly, see the next reminder on the home screen, and look up milk amount and preparation information from their selected plan. Read the [repository guidelines](../../AGENTS.md) and [platform documentation](../README.md), check the five Passport skills, and branch from the current baseline. Reuse the BSP and existing button, audio, clock, standby, and local storage implementations. Design a new Chinese interface for feeding and verify glyph coverage for each screen.
+[The illustrated user guide](feeding-assistant-guide.md) documents the
+implemented firmware, controls, and upgrade paths.
+
+Build an offline feeding assistant for FoloToy AI Passport in `passport-wn`. It should help caregivers log feeds quickly, see the next reminder on the home screen, and look up milk amount and preparation information from their selected plan. Read the [repository guidelines](../../AGENTS.md) and [platform documentation](../README.md), check the five Passport skills, and branch from the current baseline. Reuse the BSP and existing button, audio, clock, standby, and local storage implementations. Design a new Chinese interface for feeding with a light background and yellow accents and verify glyph coverage for each screen.
 
 ## Logging and history
 
-- Press the center button from home to open quick entry. Record the feeding time, feeding type, and actual amount consumed in mL. If the amount is unknown, record the time and type. Show success feedback after a save and retain the entry for retry if a save fails.
-- Use Up for trends, Down for today's log, and a center hold to open the menu. The menu provides Undo Latest Feed and Settings. Show today's count and total known volume, plus seven-day trends and individual entries. Include feeds of unknown volume in the count.
-- Store records, age in months, feeding plans, and reminder settings on the device and restore them after reboot. Give the feeding data its own namespace and format version and validate the record type on access.
+- Press the center button from home to save the current feeding time. Add the feeding type or actual amount consumed in mL later from today's log or a historical entry. Allow caregivers to correct the time as well. Show success feedback after a save and retain the entry for retry if a save fails.
+- Use Up for trends, Down for today's log, and a center hold to open the menu. During the save prompt, Down opens the just-saved entry across midnight. Show today's count and total known volume, seven-day trends, hourly distribution, and individual entries sorted by feeding time.
+- Restore records, the date of birth, feeding plans, and reminder settings after reboot. Provide record-only backups over a temporary password-protected hotspot. Keep stable IDs when an entry changes so reimport can preserve local edits, and show legacy entries needing review.
 
 ## Home screen and reminders
 
@@ -18,7 +21,7 @@ Build an offline feeding assistant for FoloToy AI Passport in `passport-wn`. It 
 
 ## Age, milk amount, and mixing water
 
-- In Settings, accept the baby's age in months and feeding type and let the caregiver select or enter a verified plan. Use age to match its applicable stage. When age changes, update the reference amount or range in mL and the relevant preparation information from that plan.
+- Let caregivers set a date of birth, calculate age automatically or enter months manually, and choose the feeding pattern separately from the formula product. Match age and pattern to the applicable plan. Label general guidance and verified plan values separately.
 - For powdered formula, display the applicable mixing water temperature in °C from the product instructions and relevant local public-health or pediatric guidance. Show the source, label the value as mixing water temperature, follow the applicable cooling instructions before feeding, and use the product's water-to-powder ratio. Show the mixing water field only for powdered formula.
 - Show a number when the product, applicable conditions, and source are known. If information is incomplete, guidance conflicts, or a special feeding plan is needed, show a prompt to verify the plan and let the caregiver enter verified values. Use a testable offline rule table with applicability, source, and verification date. Display reference amounts separately from amounts actually consumed.
 
