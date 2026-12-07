@@ -12,6 +12,13 @@
 
 ## Unreleased
 
+## v0.4.0-passport-wn - 2026-12-07
+
+- Home highlights the countdown when reminders are on and the last feed when they are off. Settings groups baby and record options, reminders, and device and data tools. Saving the birth time updates the displayed age immediately.
+- Confirm the feeding method and actual amount separately in an entry. Daily records and trends show confirmed and unconfirmed amounts separately.
+- A four-note chime repeats even while the screen is off. Press Center once to silence it, then release and press again to log a feed. Age-based reminders keep their scheduled time across age changes and can use a fallback interval for new feeds.
+- A compatible app-only update from v0.2.0 or v0.3.0 preserves records and core settings. Previous amounts start unconfirmed. New `.wnbak` backups store confirmation status, and the device can still import the prior format.
+
 ## v0.3.0-passport-wn - 2026-12-07
 
 - Manage birth time, feeding method, usual volume, reminders, and powdered formula preparation in Settings.
