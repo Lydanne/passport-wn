@@ -12,6 +12,12 @@
 
 ## Unreleased
 
+## v0.3.0-passport-wn - 2026-12-07
+
+- Manage birth time, feeding method, usual volume, reminders, and powdered formula preparation in Settings.
+- Feeding References follows the saved birth time and feeding method. An applicable general per-feed reference can fill the usual volume automatically, and actual intake can be entered in Details.
+- An app-only update from v0.2.0 on the same partition layout preserves feeding records. If reminders used a custom plan, select an interval mode again after updating.
+
 ## v0.2.0-passport-wn - 2026-12-07
 
 - Enter a birth date and time to the minute. Home shows the baby's elapsed age, switches to days at 24 hours, and switches to completed months at one month. The first-week formula references use the applicable age stage.
