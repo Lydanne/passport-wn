@@ -24,8 +24,8 @@ static void counts_and_details(void)
     feeding_day_t week[7];
     int day = stamp(7, 1, 0) / MOVEMENT_DAY;
     feeding_week(&data, day, week);
-    assert(week[5].count == 1 && week[5].total_ml == 0 && week[5].known_count == 0);
-    assert(week[6].count == 2 && week[6].total_ml == 0 && week[6].known_count == 0);
+    assert(week[5].count == 1 && !week[5].confirmed_ml && !week[5].pending_ml);
+    assert(week[6].count == 2 && !week[6].confirmed_ml && !week[6].pending_ml);
     const feeding_record_t *ordered[FEEDING_CAPACITY];
     assert(feeding_day_records(&data, day, ordered) == 2);
     assert(ordered[0]->stamp == stamp(7, 1, 0) && ordered[1]->stamp == stamp(7, 0, 1));
@@ -39,14 +39,19 @@ static void counts_and_details(void)
     assert(feeding_record_at(&data, 1)->edited_at == edited + 1);
     assert(feeding_latest(&data)->stamp == stamp(7, 1, 0));
     feeding_week(&data, day, week);
-    assert(week[6].count == 2 && week[6].total_ml == 120 && week[6].known_count == 1);
+    assert(week[6].count == 2 && !week[6].confirmed_ml && week[6].pending_ml == 120);
+    draft.flags = FEED_RECORD_AMOUNT_CONFIRMED;
+    assert(feeding_update(&data, 1, draft, edited + 60));
+    assert(feeding_record_at(&data, 1)->edited_at == edited + 1);
+    feeding_week(&data, day, week);
+    assert(week[6].count == 2 && week[6].confirmed_ml == 120 && !week[6].pending_ml);
 
     // A correction across midnight moves the count and the amount.
     draft.stamp = stamp(6, 23, 42);
     assert(feeding_update(&data, 1, draft, edited + 60));
     assert(feeding_record_at(&data, 1)->edited_at == edited + 61);
     feeding_week(&data, day, week);
-    assert(week[5].count == 2 && week[5].total_ml == 120 && week[6].count == 1);
+    assert(week[5].count == 2 && week[5].confirmed_ml == 120 && week[6].count == 1);
     assert(feeding_undo(&data));
     assert(feeding_latest(&data)->stamp == stamp(6, 23, 59));
     assert(feeding_append(&data, (feeding_record_t){.stamp = stamp(6, 22, 0)}));
@@ -297,6 +302,23 @@ static void automatic_age_and_interval(void)
     assert(feeding_interval_minutes(&data.settings, data.birth, true, birth + 3 * MOVEMENT_DAY) == 0);
     assert(feeding_interval_minutes(&data.settings, data.birth, true, month_one) == 180);
     assert(feeding_interval_minutes(&data.settings, data.birth, true, month_six) == 0);
+    data.settings.enabled = 1;
+    uint32_t boundary = birth + 3 * MOVEMENT_DAY;
+    assert(feeding_append(&data, (feeding_record_t){.stamp = boundary - 60}));
+    feeding_alarm_t reminder;
+    feeding_alarm_rebase(&reminder, &data, true, boundary - 60);
+    assert(reminder.armed && reminder.due == boundary + 119 * 60);
+    feeding_alarm_rebase(&reminder, &data, true, boundary);
+    assert(reminder.armed && reminder.due == boundary + 119 * 60);
+    assert(feeding_append(&data, (feeding_record_t){.stamp = boundary}));
+    feeding_alarm_rebase(&reminder, &data, true, boundary);
+    assert(!reminder.due && !reminder.armed);
+    data.settings.use_fixed_fallback = 1;
+    data.settings.interval_min = 75;
+    feeding_alarm_rebase(&reminder, &data, true, boundary);
+    assert(reminder.armed && reminder.due == boundary + 75 * 60);
+    assert(feeding_reminder_minutes(&data.settings, data.birth, true, month_one) == 180);
+    data.settings.use_fixed_fallback = 0;
     data.settings.special = 1;
     assert(feeding_interval_minutes(&data.settings, data.birth, true, month_one) == 0);
     data.settings.special = 0;

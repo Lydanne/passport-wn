@@ -21,6 +21,7 @@ static void numbered_backups(void)
     assert(feeding_append(&source, (feeding_record_t){.stamp = 20, .ml = 85, .type = FEED_TYPE_POWDER}));
     assert(feeding_append(&source, (feeding_record_t){
         .stamp = 20, .ml = 25, .type = FEED_TYPE_MIXED, .edited_at = 61,
+        .flags = FEED_RECORD_DEFAULTS | FEED_RECORD_AMOUNT_CONFIRMED,
     }));
     size_t size = feeding_backup_size(&source);
     uint8_t *file = malloc(size);
@@ -34,7 +35,7 @@ static void numbered_backups(void)
     file[size - 1] ^= 1;
     assert(!feeding_backup_read(file, size, &count));
     assert(feeding_backup_write(&source, file, size));
-    file[FEED_BACKUP_HEADER + 7] = 1;
+    file[FEED_BACKUP_HEADER + 7] = 0x80;
     update_crc(file, size);
     assert(!feeding_backup_read(file, size, &count)); // Malformed even with a fresh CRC.
     assert(feeding_backup_write(&source, file, size));
@@ -51,6 +52,13 @@ static void numbered_backups(void)
     assert(original.stamp == 10 && original.id > UINT32_MAX && !original.ml && !original.edited_at);
     assert(feeding_backup_record(file, 1).ml == 85 && feeding_backup_record(file, 2).ml == 25);
     assert(feeding_backup_record(file, 2).edited_at == 61);
+    assert(feeding_backup_record(file, 2).flags == (FEED_RECORD_DEFAULTS | FEED_RECORD_AMOUNT_CONFIRMED));
+    file[6] = 3;
+    assert(!feeding_backup_read(file, size, &count)); // Version 3 required the flags byte to be zero.
+    file[FEED_BACKUP_HEADER + 2 * FEED_BACKUP_ENTRY + 7] = 0;
+    update_crc(file, size);
+    assert(feeding_backup_read(file, size, &count) && !feeding_backup_record(file, 2).flags);
+    assert(feeding_backup_write(&source, file, size) && feeding_backup_read(file, size, &count));
     assert(feeding_append(&local, original));
     assert(feeding_update(&local, 0, (feeding_record_t){.stamp = 11, .ml = 90, .type = FEED_TYPE_POWDER}, 30));
     assert(feeding_latest(&local)->id == original.id);

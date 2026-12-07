@@ -14,25 +14,26 @@ the device hotspot for clock sync or file transfer.
 2. The hotspot closes and the device returns home after sync. You can enable
    auto-join on the phone. Hold Up from Home to reopen the hotspot, or press
    Center while the clock needs confirmation to set it manually.
-3. Press Center on Home to log a feed. To enable reminders, hold Center to open
-   the menu, press Up from its first item to reach Settings, and save after enabling reminders.
+3. Press Center on Home to log a feed. Hold Center to open the menu and press
+   Up from the first item to reach Settings. Set the birth time in Baby and
+   Records, or enable the alert in Reminders.
 
 ## Screen legend
 
-![Home during a countdown, an active reminder, and a reminder due the next day in dark mode](feeding-assistant/home-screens.png)
+![Home during a countdown, with reminders off, and a reminder due the next day in dark mode](feeding-assistant/home-screens.png)
 
-From left to right, the screens show a countdown, a reminder awaiting
-acknowledgment, and a reminder due the next day in dark mode. The app's LVGL
+From left to right, the screens show a countdown, reminders off, and a
+reminder due the next day in dark mode. The app's LVGL
 interface rendered these examples with sample records.
 
 | Screen area | How to read it |
 | --- | --- |
 | Status line | Today's saved feed count, the baby's age, the date, and the battery level. After you save the birth time and set the clock, Home shows minutes in the first hour, hours until 24 hours have passed, then completed days and eventually completed months. |
 | Reminder card | The upper-right corner gives the scheduled time, including the date when needed. The countdown emphasizes hours and minutes, with smaller seconds. When a reminder is based on the last feed, the bar fills as the interval elapses. |
-| Last feed | The last feeding time, elapsed time, and recorded volume. |
+| Last feed | The last feeding time, elapsed time, and recorded volume. These move into the main card when reminders are off. |
 | Center action and shortcuts | Press Center to log a feed or acknowledge an active reminder. During duplicate protection, this area shows how many seconds until another feed can be logged. Press Down while the bottom-right shortcut shows Details to open the just-saved entry. |
 
-![Feeding settings, reminder settings, the age-based reference, and powdered formula preparation](feeding-assistant/feeding-settings.png)
+![Settings groups, Baby and Records, age-based reminders, and the fallback interval](feeding-assistant/feeding-settings.png)
 
 These screens are rendered from the app with an example birth time.
 
@@ -40,7 +41,7 @@ These screens are rendered from the app with an example birth time.
 
 | Button on Home | Action |
 | --- | --- |
-| Press Center | Save the current feeding time and available defaults for type and volume. Acknowledge a ringing reminder first. |
+| Press Center | Save the current feeding time and available defaults for type and volume. During an alert, press once to stop the sound. Release and press again to log. |
 | Press Up | Open the seven-day trend. Use Up or Down to choose a date, hold either to jump seven days, and press Center for its hourly distribution. |
 | Press Down | Open the just-saved entry while the details prompt is visible. Otherwise open today's log. |
 | Hold Up | Open the temporary phone clock hotspot. |
@@ -58,23 +59,24 @@ flowchart TD
     T -->|"Select a row and press Center"| E
     H -->|"Press Up"| W["Seven-day trend"]
     W -->|"Select a date and press Center"| D["Hourly distribution"]
-    T -->|"Hold Up"| D
+    T -->|"Hold Up or Down to change date"| L
     D -->|"Press Center"| L["Entries for the selected date"]
     L -->|"Select a row and press Center"| E
 ```
 
-![Feeding record dots in today's log, history, and dark mode](feeding-assistant/record-status.png)
+![An entry with defaults, separate volume totals, and the record dots in dark mode](feeding-assistant/record-status.png)
 
-- One press saves the configured feeding type and default volume. The saved
-  volume appears in totals immediately. Fields without an applicable default
-  stay blank. Correct the type, amount, or time in the entry editor and choose
-  Save Changes. After a correction is saved, Details shows its last edit time.
-  A failed save keeps the draft available for retry.
-- Today and historical entries are listed newest first by feeding time. A
-  yellow dot before the time shows an entry with no manual edits. It turns green
-  after a manual change is saved. Feeds with unknown volume count toward the
-  number of feeds. Volume totals include
-  the amounts saved in entries. At the 1,024-entry limit a new record replaces the oldest saved one.
+- One press saves the usual feeding type and volume. The list and entry details
+  mark defaults. Fields without an applicable default stay blank. To confirm
+  the actual type or volume, select that field, check or adjust it, press Center
+  to confirm, and choose Save Changes. Editing the time preserves the existing
+  confirmation status. Details shows the last time an entry value was changed.
+- Press Down to open today's records. Press Up or Down to select an entry, or
+  hold either to switch to another recorded date or return to today. The yellow
+  dot marks an unedited entry, and a green dot marks an edited entry. The log
+  and trend show separate totals for confirmed and unconfirmed amounts. Feeds
+  without a volume still count toward the number of feeds. The device keeps
+  the last 1,024 saved entries.
 - The hourly chart counts feeds during each of the day's 24 hours. It highlights
   a peak only when one hour has the highest count. Paginated views show the
   current and total page numbers.
@@ -84,45 +86,60 @@ flowchart TD
   The details shortcut remains available for its full eight seconds.
   The record sound setting controls both the success and rejection sounds.
 - Undo Latest Feed removes the most recently saved or imported entry. Check
-  its time before confirming. In Settings, Clear Records shows the total
+  its time before confirming. In Settings → Device and Data, Clear Records shows the total
   before confirmation. Clearing the log cancels scheduled reminders and keeps
   settings such as the date of birth and feeding preferences.
 
 ## Saving settings
 
-The Settings title marks changes that are still a draft. Choose Save and Apply
-to keep them after reboot. Open Date of Birth and enter the year, month, day,
-hour, and minute. Confirm the time to return to Settings. Press Up once to reach
-Save and Apply. Continue Editing returns to the previous setting. Discard
-Changes exits along the original route.
+Under Settings, choose Baby and Records, Reminders, or Device and Data.
+You can log after setting the clock and add the birth time when convenient.
 
-Use Settings for the feeding pattern, formula product, usual volume, and reminder
-interval. After you set the birth time, Settings preselects formula feeding and
-powdered formula if neither feeding choice has been made. Set Usual Volume to
-zero to use an applicable general single-feed example. When there is only a daily
-total or no applicable single-feed amount, the volume field stays blank for you
-to fill in later. A manually entered Usual Volume is what one-button logging uses.
+1. In Baby and Records → Birth Time, enter the year, month, day, hour, and
+   minute. Save Birth Time applies the change immediately. The first save
+   preselects powdered formula if neither feeding choice has been made.
+2. Choose Age-Based or Fixed Volume. Age-Based shows the volume currently
+   available to prefill and leaves the field blank when no single-feed amount
+   applies. Enter your preferred volume when using Fixed Volume.
+3. Use Save and Apply for other changes in the group. When leaving a draft,
+   choose to save, continue editing, or discard it. Clock sync, record backup,
+   theme, and duplicate protection are under Device and Data.
 
 ## Reminders
 
-Enable reminders in Settings, then choose an interval and volume. When the log
-is empty, you can schedule a first reminder. Once there is an entry, the latest
+Enable feeding reminders in Settings → Reminders, then choose an interval and volume. When
+the log is empty, the same screen offers a first reminder. Once there is an entry, the latest
 feeding time plus the configured interval determines the next reminder. Volume
-zero is silent. The timer runs while the screen is off and plays audio at the
-deadline. Press Center to acknowledge. While the screen is off and there is no
-reminder to acknowledge, the first button press wakes the screen. Follow the
+zero is silent. The timer runs while the screen is off. At the deadline, a
+four-note chime repeats with a short pause until you press Center. Follow the
 baby's hunger and fullness cues alongside reminders.
 
-Manual intervals are the default. The formula-only auto mode is for full-term
-babies who receive only infant formula. It uses 120 minutes on days 0–2 and
-180 minutes from one completed month until six months, based on the CDC's
-early feeding ranges. Settings shows the calculated minutes. For other ages
-or special feeding, choose a manual interval that suits your needs. If the device
-prompts you to choose an interval after an upgrade, select a mode in Settings
-and save to resume recurring reminders.
+Press Center once to stop the sound. Release it and press again to log a feed.
+On a subpage, this returns you to the previous screen with its draft intact.
+Press Up or Down at the prompt to return to that screen directly. While the
+screen is off and there is no reminder to acknowledge, the first button press
+wakes the screen.
+
+![Home and the entry editor while the reminder sounds, after stopping it, and after logging](feeding-assistant/reminder-actions.png)
+
+The top row shows Home and the bottom row shows an entry being edited. Read
+each row from left to right for ringing, the first press to stop the chime, and
+the second press to log. Today's count increases on the second press, and the
+editor keeps its draft volume. The firmware interface rendered these examples
+with sample records.
+
+Fixed intervals are the default. The age-based mode applies to full-term
+babies who receive only infant formula. The reminder for a feed uses the
+baby's age at that feeding time, so a later age transition keeps that
+reminder's deadline. Settings shows the interval for the next entry. Where
+an age-based interval does not apply, choose to pause new reminders or use
+a fallback interval that you set.
 [CDC formula feeding](https://www.cdc.gov/infant-toddler-nutrition/formula-feeding/how-much-and-how-often.html)
 
-Records, settings, and reminder state survive reboot. The device recalculates reminders after phone sync or manual clock setup. A due reminder recovered during clock setup is shown as due.
+Records, settings, and reminder state survive reboot. The device restores
+reminders after phone sync or manual clock setup and displays overdue
+reminders as due. If an upgrade prompts you to choose an interval, select
+a mode in Reminders and save it.
 
 ## Feeding references
 
@@ -138,7 +155,7 @@ the applicable range. [Westmead Hospital’s bottle-feeding guide, page 2](https
 
 General sources were checked on 2026-12-07. The CDC supplies early formula timing. Westmead Hospital supplies the first-week single-feed examples. The American Academy of Pediatrics supplies the end-of-first-month example. The Chinese National Health Commission's assessment guide gives daily milk references at defined age checkpoints, with no interpolation. [CDC breastfeeding](https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/how-much-and-how-often.html) · [CDC formula feeding](https://www.cdc.gov/infant-toddler-nutrition/formula-feeding/how-much-and-how-often.html) · [AAP formula feeding](https://www.healthychildren.org/English/ages-stages/baby/formula-feeding/Pages/amount-and-schedule-of-formula-feedings.aspx) · [Chinese National Health Commission assessment guide](https://www.urumqi.gov.cn/wlmqs/c119302/202503/46a1252c2d0e49ab9eeffe6665107d43/files/3.%E5%9B%BD%E5%AE%B6%E5%8D%AB%E7%94%9F%E5%81%A5%E5%BA%B7%E5%A7%94%E5%8A%9E%E5%85%AC%E5%8E%85%E5%85%B3%E4%BA%8E%E5%8D%B0%E5%8F%91%E5%A9%B4%E5%B9%BC%E5%84%BF%E8%90%A5%E5%85%BB%E5%96%82%E5%85%BB%E8%AF%84%E4%BC%B0%E6%9C%8D%E5%8A%A1%E6%8C%87%E5%8D%97%EF%BC%88%E8%AF%95%E8%A1%8C%EF%BC%89%E7%9A%84%E9%80%9A%E7%9F%A5.pdf) · [CDC hunger and fullness cues](https://www.cdc.gov/infant-toddler-nutrition/mealtime/signs-your-child-is-hungry-or-full.html) · [Review of stomach-capacity models](https://pubmed.ncbi.nlm.nih.gov/18436972/)
 
-1. For powdered formula, open Settings and choose Formula Preparation.
+1. For powdered formula, open Settings → Baby and Records and choose Formula Preparation.
    Enter the mixing water temperature, product identifier, applicable public
    guidance, and age range. Check the temperature against the specific
    product instructions and applicable public guidance.
@@ -158,10 +175,10 @@ feeding. [WHO household guidance](https://www.who.int/publications/i/item/978924
 
 ## Export, import, and upgrade
 
-1. Open Export and Import, join the on-screen temporary hotspot on a phone
+1. Open Settings → Device and Data → Record Backup, join the on-screen temporary hotspot on a phone
    or computer, enter its session password, and visit `http://192.168.4.1`.
-2. A `.wnbak` file contains feeding times, types, recorded volumes, and last
-   edit times. The date of birth, reminder settings, theme, and formula preparation settings
+2. A `.wnbak` file contains feeding times, types, volumes, confirmation status,
+   and last edit times. The birth time, reminder settings, theme, and formula preparation settings
    stay on the device.
 3. After upload, check the new and retained counts on the device. Open the
    review list to check uncertain times and amounts. Choose confirmed entries
@@ -170,7 +187,7 @@ feeding. [WHO household guidance](https://www.who.int/publications/i/item/978924
 
 ```mermaid
 flowchart LR
-    A["Menu Export and Import"] --> B["Join the hotspot and open the page"]
+    A["Device and Data → Record Backup"] --> B["Join the hotspot and open the page"]
     B --> C["Download a record backup"]
     B --> D["Upload a record backup"]
     D --> E["Review new and uncertain entries on the device"]
@@ -179,12 +196,12 @@ flowchart LR
 
 | Data | Compatibility |
 | --- | --- |
-| Backup file | The device accepts the current `.wnbak` format. A stable ID identifies each feed, and reimport keeps the local version. Different IDs with the same time are flagged for review. |
+| Backup file | The device accepts current and v0.3.0 `.wnbak` files. A stable ID identifies each feed, and reimport keeps the local version. Different IDs with the same time are flagged for review. |
 | Upgrading from v0.1.0 and other old snapshot formats | The first boot starts with empty feeding records and default settings. Later boots continue using the newly saved data. |
 
-Updating from v0.2.0 with an application image for the same partition layout
-keeps the feeding records and core settings. Former custom plan values are
-inactive. Confirm the current product preparation details in Settings.
+Updating from v0.2.0 or v0.3.0 with an application image for the same partition
+layout keeps feeds and core settings. Old amounts are labeled unconfirmed,
+and saved edit times are retained. Former custom plan values remain inactive.
 
 ## Build and flash
 
@@ -216,11 +233,13 @@ flashing the corresponding build.
 | --- | --- |
 | Boot and sync from the phone | Sync closes the hotspot and returns home. The date, battery level, and countdown are readable. |
 | Save a birth time and check Home across midnight and 24 hours after birth | Home keeps showing hours at midnight. At 24 hours it shows one completed day, and the reference and default volume change together. |
-| Set a usual volume, log a feed, then correct the amount | One press saves the type and default amount. The new entry has no edit time. After saving a correction, Details shows the last edit time and totals reflect the correction. |
+| Set a usual volume, log a feed, then confirm the amount | Defaults contribute to the unconfirmed total. Editing only the time keeps the amount unconfirmed. Confirming the amount moves it to the confirmed total. |
 | Press Center once while Home is lit | A single entry is saved. The selected sound setting applies. Press Down during the prompt to open that entry. |
 | With duplicate protection and record sounds enabled, press Center again within a minute of saving | The count stays the same and the device plays two short descending notes. The wait remains visible until the Log Feed action returns. |
-| Enable a reminder and wait for the screen to turn off | The reminder sounds on time while the device is powered, the clock is set, and the volume is nonzero. Center acknowledges the alert. A separate press logs a feed. |
-| Update v0.2.0 using the app image with a compatible layout | Records and core settings remain available. If reminders used a custom plan, Settings prompts for an interval mode. |
+| Enable a reminder, let the screen turn off, and wait through several repeats | The four-note chime continues. The first press of Center stops it and leaves the count as it was. Release and press Center again to add a single feed. |
+| Wait for a reminder while editing a feed | The first press of Center stops the sound. The second press adds one feed and preserves the draft. |
+| In age-based mode, log a feed before 72 hours of age and wait for the original deadline | The current reminder sounds at its original time. New entries after 72 hours use the chosen fallback or pause reminders. |
+| Update v0.2.0 or v0.3.0 using the app image with a compatible layout | Records and core settings remain available. Previous amounts appear as unconfirmed. |
 | Export and reimport the same backup | Existing entries are retained, and the device displays the new or uncertain entries it found. |
 
 [Development prompt and acceptance scope](feeding-assistant-prompt.md)

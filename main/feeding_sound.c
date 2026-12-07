@@ -12,13 +12,12 @@
 enum {
     SAMPLE_RATE = 16000,
     FRAMES = 240,
-    TONE_FRAMES = 12 * FRAMES,
-    TONE_SPACING = 20 * FRAMES,
-    REPEAT_FRAMES = 120 * FRAMES,
-    PLAY_FRAMES = 4 * REPEAT_FRAMES,
     SAVE_FRAMES = 7 * FRAMES,
     BLOCKED_FADE_IN = SAMPLE_RATE * 5 / 1000,
     BLOCKED_FADE_OUT = SAMPLE_RATE * 20 / 1000,
+    REMINDER_FADE_IN = SAMPLE_RATE * 20 / 1000,
+    REMINDER_FADE_OUT = SAMPLE_RATE * 70 / 1000,
+    REMINDER_RETRY_MS = 1000,
     RECORD_VOLUME = 45,
     EDGE_FRAMES = 96,
 };
@@ -92,21 +91,13 @@ static esp_err_t play_blocked(unsigned token)
     return ESP_OK;
 }
 
-static esp_err_t play(sound_request_t request)
+static esp_err_t play_saved(unsigned token)
 {
     int16_t pcm[FRAMES];
-    bool reminder = request.kind == SOUND_REMINDER;
-    int tone_frames = reminder ? TONE_FRAMES : SAVE_FRAMES;
-    int duration = reminder ? PLAY_FRAMES : tone_frames;
-    for (int base = 0; base < duration && request.token == atomic_load(&s_token); base += FRAMES) {
+    for (int base = 0; base < SAVE_FRAMES && token == atomic_load(&s_token); base += FRAMES) {
         for (int i = 0; i < FRAMES; ++i) {
-            int position = (base + i) % REPEAT_FRAMES;
-            if (position >= 2 * TONE_SPACING || position % TONE_SPACING >= tone_frames) {
-                pcm[i] = 0;
-                continue;
-            }
-            int frame = position % TONE_SPACING;
-            int edge = frame < tone_frames / 2 ? frame : tone_frames - 1 - frame;
+            int frame = base + i;
+            int edge = frame < SAVE_FRAMES / 2 ? frame : SAVE_FRAMES - 1 - frame;
             int level = wave[frame % WAVE_SAMPLES];
             pcm[i] = edge < EDGE_FRAMES ? level * edge / EDGE_FRAMES : level;
         }
@@ -114,6 +105,65 @@ static esp_err_t play(sound_request_t request)
         if (error != ESP_OK) {
             return error;
         }
+    }
+    return ESP_OK;
+}
+
+static int sine_sample(uint32_t phase)
+{
+    uint32_t position = (phase >> 16) * WAVE_SAMPLES;
+    unsigned index = position >> 16;
+    int fraction = position & 0xffff;
+    int level = wave[index];
+    return level + (wave[(index + 1) % WAVE_SAMPLES] - level) * fraction / 65536;
+}
+
+static int16_t reminder_sample(uint32_t phase, int frame, int tone_frames)
+{
+    int remaining = tone_frames - 1 - frame;
+    int fade = 256;
+    if (frame < REMINDER_FADE_IN) {
+        fade = frame * 256 / REMINDER_FADE_IN;
+    } else if (remaining < REMINDER_FADE_OUT) {
+        fade = remaining * 256 / REMINDER_FADE_OUT;
+    }
+    // The octave and the overall note soften toward the tail.
+    int level = sine_sample(phase) * 3 / 4 + sine_sample(phase * 2) * remaining / (5 * tone_frames);
+    int decay = 64 + remaining * 192 / tone_frames;
+    return level * fade * decay / (256 * 256);
+}
+
+static esp_err_t play_reminder(unsigned token)
+{
+    // C5, E5, G5, E5. Each block holds 15 ms of PCM, including the rests.
+    static const struct {
+        unsigned hz;
+        int tone_blocks, rest_blocks;
+    } notes[] = {
+        {523, 12, 5}, {659, 12, 5}, {784, 18, 9}, {659, 16, 50},
+    };
+    int16_t pcm[FRAMES];
+    unsigned note = 0;
+    while (token == atomic_load(&s_token)) {
+        uint32_t phase = 0;
+        uint32_t step = ((uint64_t)notes[note].hz << 32) / SAMPLE_RATE;
+        int tone_frames = notes[note].tone_blocks * FRAMES;
+        int end = tone_frames + notes[note].rest_blocks * FRAMES;
+        for (int base = 0; base < end && token == atomic_load(&s_token); base += FRAMES) {
+            if (base < tone_frames) {
+                for (int i = 0; i < FRAMES; ++i) {
+                    pcm[i] = reminder_sample(phase, base + i, tone_frames);
+                    phase += step;
+                }
+            } else {
+                memset(pcm, 0, sizeof(pcm));
+            }
+            esp_err_t error = bsp_audio_write(pcm, sizeof(pcm));
+            if (error != ESP_OK) {
+                return error;
+            }
+        }
+        note = (note + 1) % (sizeof(notes) / sizeof(notes[0]));
     }
     return ESP_OK;
 }
@@ -126,10 +176,18 @@ static void sound_task(void *context)
         [SOUND_BLOCKED] = "Record blocked",
         [SOUND_REMINDER] = "Reminder",
     };
-    sound_request_t request;
+    sound_request_t request = {0};
+    bool retry_reminder = false;
     for (;;) {
-        if (xQueueReceive(s_queue, &request, portMAX_DELAY) != pdTRUE ||
-            request.token != atomic_load(&s_token)) {
+        sound_request_t next;
+        TickType_t wait = retry_reminder ? pdMS_TO_TICKS(REMINDER_RETRY_MS) : portMAX_DELAY;
+        if (xQueueReceive(s_queue, &next, wait) == pdTRUE) {
+            request = next;
+        } else if (!retry_reminder) {
+            continue;
+        }
+        retry_reminder = false;
+        if (request.token != atomic_load(&s_token)) {
             continue;
         }
         esp_err_t error = bsp_audio_init();
@@ -141,10 +199,20 @@ static void sound_task(void *context)
             error = bsp_audio_set_format(SAMPLE_RATE, 16, 1);
         }
         if (error == ESP_OK) {
-            error = request.kind == SOUND_BLOCKED ? play_blocked(request.token) : play(request);
+            switch (request.kind) {
+            case SOUND_SAVED: error = play_saved(request.token); break;
+            case SOUND_BLOCKED: error = play_blocked(request.token); break;
+            case SOUND_REMINDER:
+                if (request.token == atomic_load(&s_token)) {
+                    atomic_store(&s_failed, false);
+                }
+                error = play_reminder(request.token);
+                break;
+            }
         }
         if (error != ESP_OK) {
-            if (request.kind == SOUND_REMINDER && request.token == atomic_load(&s_token)) {
+            retry_reminder = request.kind == SOUND_REMINDER && request.token == atomic_load(&s_token);
+            if (retry_reminder) {
                 atomic_store(&s_failed, true);
             }
             ESP_LOGW(TAG, "%s audio: %s", names[request.kind], esp_err_to_name(error));

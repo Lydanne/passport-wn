@@ -5,7 +5,7 @@
 #include "backup_format.h"
 
 static const uint8_t magic[] = {'P', 'A', 'S', 'S', 'W', 'N'};
-enum { BACKUP_VERSION = 3 };
+enum { BACKUP_VERSION_WITHOUT_CONFIRMATION = 3, BACKUP_VERSION = 4 };
 
 static uint64_t entry_id(const uint8_t *entry)
 {
@@ -32,7 +32,7 @@ bool feeding_backup_write(const feeding_data_t *data, uint8_t *out, size_t size)
         const feeding_record_t *record = feeding_record_at(data, data->count - 1 - i);
         uint8_t *entry = payload + FEED_BACKUP_ENTRY * i;
         backup_write_u32(entry, record->stamp);
-        backup_write_u32(entry + 4, (uint32_t)record->type << 16 | record->ml);
+        backup_write_u32(entry + 4, (uint32_t)record->flags << 24 | (uint32_t)record->type << 16 | record->ml);
         backup_write_u32(entry + 8, (uint32_t)record->id);
         backup_write_u32(entry + 12, (uint32_t)(record->id >> 32));
         backup_write_u32(entry + 16, record->edited_at);
@@ -47,7 +47,7 @@ feeding_record_t feeding_backup_record(const uint8_t *file, unsigned index)
     uint32_t details = backup_read_u32(entry + 4);
     return (feeding_record_t){
         .stamp = backup_read_u32(entry), .ml = (uint16_t)details,
-        .type = (uint8_t)(details >> 16), .reserved = (uint8_t)(details >> 24),
+        .type = (uint8_t)(details >> 16), .flags = (uint8_t)(details >> 24),
         .id = entry_id(entry), .edited_at = backup_read_u32(entry + 16),
     };
 }
@@ -55,7 +55,7 @@ feeding_record_t feeding_backup_record(const uint8_t *file, unsigned index)
 bool feeding_backup_read(uint8_t *file, size_t size, unsigned *count)
 {
     if (size < FEED_BACKUP_HEADER || memcmp(file, magic, sizeof(magic)) ||
-        file[6] != BACKUP_VERSION || file[7]) {
+        (file[6] != BACKUP_VERSION && file[6] != BACKUP_VERSION_WITHOUT_CONFIRMATION) || file[7]) {
         return false;
     }
     uint32_t entries = backup_read_u32(file + 8);
@@ -66,7 +66,8 @@ bool feeding_backup_read(uint8_t *file, size_t size, unsigned *count)
     }
     for (unsigned i = 0; i < entries; ++i) {
         feeding_record_t record = feeding_backup_record(file, i);
-        if (!record.id || !feeding_record_valid(record)) {
+        if (!record.id || !feeding_record_valid(record) ||
+            (file[6] == BACKUP_VERSION_WITHOUT_CONFIRMATION && record.flags)) {
             return false;
         }
         for (unsigned j = 0; j < i; ++j) {
@@ -113,7 +114,8 @@ bool feeding_backup_prepare(const feeding_data_t *data, uint8_t *file, unsigned 
         }
         if (match) {
             ++report->retained;
-            if (!feeding_record_same_values(match, &incoming) || match->edited_at != incoming.edited_at) {
+            if (!feeding_record_same_values(match, &incoming) || match->edited_at != incoming.edited_at ||
+                match->flags != incoming.flags) {
                 ++report->changed;
             }
             continue;

@@ -2,13 +2,12 @@
 
 # Feeding Assistant
 
-An offline feeding log and reminder for FoloToy AI Passport. Home shows today's
-feed count, the next reminder countdown, the last feed, and the battery level.
-One press saves a feed with the configured feeding type and volume. Open the
-entry to make a correction. Settings manages the birth time, feeding pattern,
-usual volume, and reminders. Feeding references update with age.
+An offline feeding log and reminder for FoloToy AI Passport. One press saves
+an entry with the usual feeding type and volume. Open its details to confirm or
+correct the actual amount. Home emphasizes either the countdown or the last
+feed. Saving the birth time updates the baby's age and feeding references.
 
-![Home screens for a countdown, an active reminder, and a next-day reminder in dark mode](docs/assets/feeding-assistant/home-screens.png)
+![Home screens for a countdown, reminders off, and a next-day reminder in dark mode](docs/assets/feeding-assistant/home-screens.png)
 
 ## Quick start
 
@@ -17,15 +16,19 @@ usual volume, and reminders. Feeding references update with age.
 2. Press Center on the lit home screen to log a feed. Press Down while
    the bottom-right shortcut shows Details to open that entry. Duplicate protection
    starts enabled and shows when another feed can be logged.
-3. Use Up for the seven-day trend and hourly charts. Hold Center for reminders,
-   feeding references, and record export.
+3. At the deadline, a four-note chime repeats. Press Center once to stop it,
+   release the button, and press again to log a feed. [See the reminder screens](docs/assets/feeding-assistant-guide.md#reminders)
+4. Press Down to view records and hold Up or Down to change the date. Press Up
+   from Home for trends and hourly charts. Hold Center to open the menu, then
+   choose Settings for Baby and Records, Reminders, or Device and Data.
 
 [Illustrated user guide](docs/assets/feeding-assistant-guide.md) · [Development prompt](docs/assets/feeding-assistant-prompt.md)
 
 ## Firmware
 
 Run `./tools/validate.sh` with ESP-IDF 5.5.3. The verified merged firmware is
-`build/FoloToy-AI-Passport-full.bin` at `0x0`. To update from v0.2.0, an application-only write
-on the same partition layout preserves records. The first boot resets
-feeding records and settings when upgrading from an older snapshot format.
+`build/FoloToy-AI-Passport-full.bin` at `0x0`. To update from v0.2.0 or v0.3.0,
+an application-only write on the same partition layout preserves records.
+Upgrading from older snapshot formats, such as v0.1.0, resets feeding records
+and settings on the first boot.
 [Build, flash, and device acceptance](docs/assets/feeding-assistant-guide.md#build-and-flash)

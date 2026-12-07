@@ -33,11 +33,17 @@ esp_err_t feeding_store_open(feeding_data_t *data)
         data->next_id = initial_record_id();
         return ESP_OK;
     }
-    if (error == ESP_OK && size == sizeof(*data) && feeding_validate(data)) {
-        return ESP_OK;
+    if (error == ESP_OK && size == sizeof(*data)) {
+        if (data->version == FEEDING_VERSION_WITHOUT_CONFIRMATION) {
+            // Version 5 kept both the record flags and the fallback byte at zero.
+            data->version = FEEDING_VERSION;
+        }
+        if (feeding_validate(data)) {
+            return ESP_OK;
+        }
     }
     if (error == ESP_OK && size >= sizeof(data->version) && data->version &&
-        data->version < FEEDING_VERSION) {
+        data->version < FEEDING_VERSION_WITHOUT_CONFIRMATION) {
         // Start fresh on upgrade. Replace only this application's snapshot.
         feeding_defaults(data);
         data->next_id = initial_record_id();

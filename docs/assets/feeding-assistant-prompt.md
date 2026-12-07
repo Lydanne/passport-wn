@@ -9,15 +9,15 @@ Build an offline feeding assistant for FoloToy AI Passport in `passport-wn`. It 
 
 ## Logging and history
 
-- Press the center button from Home to save the current feeding time, default type, and default volume in mL. Include the saved volume in totals immediately and leave fields without an applicable default blank. Retain the draft for retry if a save fails.
-- When caregivers first save a birth date with no feeding selection, preselect formula feeding and powdered formula. Let them change the usual volume and correct individual feeds. Record the last manual edit time when a change is saved.
-- Use Up for trends, Down for today's log, and a center hold to open the menu. During the save prompt, Down opens the just-saved entry across midnight. Show today's count and recorded volume, seven-day trends, hourly distribution, and individual entries sorted by feeding time.
-- Restore data saved by the current version on reboot. Clear older feeding records and settings on the first boot after upgrading. Provide record backups in the current format over a temporary password-protected hotspot. Include the last manual edit time and keep stable IDs so reimport preserves local entries.
+- Press the center button from Home to save the current feeding time, default type, and default volume in mL. Mark defaults, leave unknown fields blank, and keep confirmed volume separate in totals. Retain the draft for retry if a save fails.
+- When caregivers first save a birth time with no feeding selection, preselect formula feeding and powdered formula. Offer age-based or fixed volumes. Let caregivers confirm or correct individual feeds, and record the last manual edit time when a saved value changes.
+- Use Up for trends, Down for today's log, and a center hold to open the menu. During the save prompt, Down opens the just-saved entry across midnight. Hold Up or Down in the log to switch dates. Show daily totals, seven-day trends, hourly distribution, and individual entries sorted by feeding time.
+- Restore saved records and settings on reboot. Keep data from compatible snapshots, and start fresh with older layouts. Provide record backups over a temporary password-protected hotspot. Backups include confirmation status, last manual edit times, and stable IDs so reimport preserves local entries.
 
 ## Home screen and reminders
 
-- Highlight the last feeding time, the next reminder time, and time remaining. Let caregivers set the reminder interval, switch reminders on or off, and set the volume. Calculate the next reminder from the last saved feed and the configured interval. Recalculate after a new entry, undo, or interval change. Allow a first reminder time to be set and show a setup hint until then.
-- When the device is powered and the clock is valid, sound the reminder on time even with the screen off. Allow acknowledgment with the center button. Each due reminder sounds once. Show its due state on home and schedule the next one when the caregiver records an actual feed. Caregivers use the reminder alongside the baby's hunger and fullness cues.
+- Highlight the countdown when a reminder is scheduled and emphasize the last feed when reminders are off. Use one Reminders page for the switch, interval, volume, and a first reminder when the log is empty. The age-based interval belongs to the feeding that scheduled it. When the next entry has no applicable age-based interval, pause or use the selected fallback interval.
+- When the device is powered and the clock is valid, sound the reminder on time even with the screen off. The four-note chime repeats with a pause until the first press of Center. Release and press again to log one feed. A reminder on a subpage preserves the draft there. Each deadline triggers a single reminder session. Logging a feed schedules the next reminder. Caregivers use the reminder alongside the baby's hunger and fullness cues.
 - Restore reminder state locally on reboot. Show the clock setup entry while time is unconfirmed. Recalculate once the clock is set and show an overdue reminder as due. Use an injected clock to test midnight, clock corrections, standby, reboot, and duplicate events.
 
 ## Age, milk amount, and mixing water
