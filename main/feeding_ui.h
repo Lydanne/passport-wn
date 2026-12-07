@@ -24,7 +24,7 @@ typedef struct {
     int battery;
     uint32_t now, latest, due;
     bool has_latest, storage_ready, quick_fill;
-    unsigned latest_ml;
+    unsigned today_count, latest_ml, record_wait;
     feeding_alarm_state_t alarm;
     unsigned focus, row_count;
     unsigned page_number, page_count;

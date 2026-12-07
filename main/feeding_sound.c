@@ -16,14 +16,21 @@ enum {
     REPEAT_FRAMES = 120 * FRAMES,
     PLAY_FRAMES = 4 * REPEAT_FRAMES,
     SAVE_FRAMES = 7 * FRAMES,
-    SAVE_VOLUME = 45,
+    BLOCKED_FRAMES = 4 * FRAMES,
+    RECORD_VOLUME = 45,
     EDGE_FRAMES = 96,
 };
+
+typedef enum {
+    SOUND_SAVED,
+    SOUND_BLOCKED,
+    SOUND_REMINDER,
+} sound_kind_t;
 
 typedef struct {
     unsigned token;
     uint8_t volume;
-    bool reminder;
+    sound_kind_t kind;
 } sound_request_t;
 
 static QueueHandle_t s_queue;
@@ -39,8 +46,12 @@ static esp_err_t play(sound_request_t request)
         0, -6123, -11314, -14782, -16000, -14782, -11314, -6123,
     };
     int16_t pcm[FRAMES];
-    int duration = request.reminder ? PLAY_FRAMES : SAVE_FRAMES;
-    int tone_frames = request.reminder ? TONE_FRAMES : SAVE_FRAMES;
+    bool reminder = request.kind == SOUND_REMINDER;
+    bool blocked = request.kind == SOUND_BLOCKED;
+    int tone_frames = reminder ? TONE_FRAMES : blocked ? BLOCKED_FRAMES : SAVE_FRAMES;
+    int duration = reminder ? PLAY_FRAMES : tone_frames;
+    // Repeat each wave sample for the lower, 500 Hz rejection cue.
+    unsigned wave_shift = blocked ? 1 : 0;
     for (int base = 0; base < duration && request.token == atomic_load(&s_token); base += FRAMES) {
         for (int i = 0; i < FRAMES; ++i) {
             int position = (base + i) % REPEAT_FRAMES;
@@ -50,7 +61,7 @@ static esp_err_t play(sound_request_t request)
             }
             int frame = position % TONE_SPACING;
             int edge = frame < tone_frames / 2 ? frame : tone_frames - 1 - frame;
-            int level = wave[frame % 16];
+            int level = wave[(frame >> wave_shift) % 16];
             pcm[i] = edge < EDGE_FRAMES ? level * edge / EDGE_FRAMES : level;
         }
         esp_err_t error = bsp_audio_write(pcm, sizeof(pcm));
@@ -66,6 +77,11 @@ static esp_err_t play(sound_request_t request)
 static void sound_task(void *context)
 {
     (void)context;
+    static const char *const names[] = {
+        [SOUND_SAVED] = "Record confirmation",
+        [SOUND_BLOCKED] = "Record blocked",
+        [SOUND_REMINDER] = "Reminder",
+    };
     sound_request_t request;
     for (;;) {
         if (xQueueReceive(s_queue, &request, portMAX_DELAY) != pdTRUE ||
@@ -84,11 +100,10 @@ static void sound_task(void *context)
             error = play(request);
         }
         if (error != ESP_OK) {
-            if (request.reminder && request.token == atomic_load(&s_token)) {
+            if (request.kind == SOUND_REMINDER && request.token == atomic_load(&s_token)) {
                 atomic_store(&s_failed, true);
             }
-            ESP_LOGW(TAG, "%s audio: %s", request.reminder ? "Reminder" : "Record confirmation",
-                     esp_err_to_name(error));
+            ESP_LOGW(TAG, "%s audio: %s", names[request.kind], esp_err_to_name(error));
         }
         error = bsp_audio_sleep();
         if (error != ESP_OK) {
@@ -111,23 +126,28 @@ bool feeding_sound_init(void)
     return true;
 }
 
-static void queue_sound(uint8_t volume, bool reminder)
+static void queue_sound(sound_kind_t kind, uint8_t volume)
 {
     if (volume && s_queue) {
-        sound_request_t request = {atomic_fetch_add(&s_token, 1) + 1, volume, reminder};
+        sound_request_t request = {atomic_fetch_add(&s_token, 1) + 1, volume, kind};
         xQueueOverwrite(s_queue, &request);
     }
 }
 
 void feeding_sound_saved(void)
 {
-    queue_sound(SAVE_VOLUME, false);
+    queue_sound(SOUND_SAVED, RECORD_VOLUME);
+}
+
+void feeding_sound_blocked(void)
+{
+    queue_sound(SOUND_BLOCKED, RECORD_VOLUME);
 }
 
 void feeding_sound_start(uint8_t volume)
 {
     atomic_store(&s_failed, volume != 0 && !s_queue);
-    queue_sound(volume, true);
+    queue_sound(SOUND_REMINDER, volume);
 }
 
 void feeding_sound_stop(void)

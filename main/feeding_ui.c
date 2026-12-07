@@ -11,16 +11,16 @@ LV_IMAGE_DECLARE(feeding_plum);
 
 typedef struct {
     uint32_t paper, sheet, highlight, gold, bar, grid, accent, ink, muted;
-    uint32_t home_action, home_alarm;
+    uint32_t home_timer, home_action, home_alarm;
 } feeding_palette_t;
 
 static const feeding_palette_t light_palette = {
     0xfffbef, 0xfffdfc, 0xffefa8, 0xffd324, 0xe6bf51, 0xe9ddb1, 0x78520c, 0x382334, 0x715664,
-    0xffe071, 0xffe494,
+    0xfff3cc, 0xffdf6b, 0xffe494,
 };
 static const feeding_palette_t dark_palette = {
     0x1b1714, 0x272019, 0x483517, 0xffd324, 0xb78c41, 0x493c34, 0xffdb67, 0xfff3d0, 0xc9b7a6,
-    0x554019, 0x594421,
+    0x332819, 0x554019, 0x594421,
 };
 static const feeding_palette_t *s_palette;
 
@@ -37,10 +37,12 @@ static const feeding_palette_t *s_palette;
 static lv_obj_t *s_screen, *s_overlay;
 static lv_font_t s_countdown_font;
 static struct {
-    lv_obj_t *date, *battery;
-    lv_obj_t *reminder_card, *reminder_label, *reminder_value, *reminder_detail;
+    lv_obj_t *today_label, *today_count, *date, *battery;
+    lv_obj_t *reminder_card, *reminder_label, *reminder_time, *reminder_value, *reminder_detail;
+    lv_obj_t *countdown, *seconds, *progress;
     lv_obj_t *last_time, *last_elapsed, *last_amount;
-    lv_obj_t *feedback, *action_card, *action, *keys;
+    lv_obj_t *feedback, *action_card, *action;
+    lv_obj_t *shortcuts, *down, *attention_hint;
 } s_home;
 static bool s_home_visible;
 static unsigned s_overlay_state;
@@ -126,10 +128,10 @@ static bool countdown_glyph(const lv_font_t *font, lv_font_glyph_dsc_t *glyph,
                             uint32_t letter, uint32_t next)
 {
     (void)next;
-    bool found = lv_font_montserrat_36.get_glyph_dsc(font, glyph, letter, 0);
+    bool found = lv_font_montserrat_48.get_glyph_dsc(font, glyph, letter, 0);
     if (found && letter >= '0' && letter <= '9') {
         // Fixed digit widths keep the clock still as the seconds change.
-        const int advance = 25;
+        const int advance = 31;
         glyph->ofs_x += (advance - glyph->adv_w) / 2;
         glyph->adv_w = advance;
     }
@@ -138,25 +140,54 @@ static bool countdown_glyph(const lv_font_t *font, lv_font_glyph_dsc_t *glyph,
 
 static void build_home(void)
 {
-    s_home.date = small(18, 17, 144, ink, "");
-    s_home.battery = text_at(s_screen, 148, 18, 74, &lv_font_montserrat_14, ink, LV_TEXT_ALIGN_RIGHT, "");
+    s_home.today_label = small(20, 23, 34, muted, "");
+    s_home.today_count = text_at(s_screen, 58, 16, 84, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, "");
+    s_home.battery = text_at(s_screen, 141, 14, 79, &lv_font_montserrat_14, ink, LV_TEXT_ALIGN_RIGHT, "");
+    s_home.date = text_at(s_screen, 134, 31, 86, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "");
 
-    s_home.reminder_card = block(s_screen, 13, 45, 214, 116, 15, sheet);
-    s_home.reminder_label = center(22, 56, 196, &feeding_font_16, accent, "");
-    s_home.reminder_value = center(19, 102 - lv_font_get_line_height(&feeding_font_24) / 2,
-                                   202, &feeding_font_24, ink, "");
-    s_home.reminder_detail = center(20, 132, 200, &feeding_font_16, ink, "");
+    s_home.reminder_card = block(s_screen, 14, 56, 212, 118, 16, sheet);
+    s_home.reminder_label = text_at(s_home.reminder_card, 14, 11, 92, &feeding_font_16,
+                                    accent, LV_TEXT_ALIGN_LEFT, "");
+    s_home.reminder_time = text_at(s_home.reminder_card, 108, 11, 90, &feeding_font_16,
+                                   ink, LV_TEXT_ALIGN_RIGHT, "");
+    s_home.reminder_value = text_at(s_home.reminder_card, 10, 42, 192, &feeding_font_24,
+                                    ink, LV_TEXT_ALIGN_CENTER, "");
+    s_home.reminder_detail = text_at(s_home.reminder_card, 10, 82, 192, &feeding_font_16,
+                                     muted, LV_TEXT_ALIGN_CENTER, "");
+    // Align the two font sizes on the same baseline.
+    const int baseline = 78;
+    s_home.countdown = text_at(s_home.reminder_card, 18,
+                                baseline - s_countdown_font.line_height + s_countdown_font.base_line,
+                                139, &s_countdown_font, ink, LV_TEXT_ALIGN_RIGHT, "");
+    s_home.seconds = text_at(s_home.reminder_card, 161,
+                              baseline - feeding_font_24.line_height + feeding_font_24.base_line,
+                              40, &feeding_font_24, accent, LV_TEXT_ALIGN_LEFT, "");
+    s_home.progress = lv_bar_create(s_home.reminder_card);
+    lv_obj_remove_style_all(s_home.progress);
+    lv_obj_set_pos(s_home.progress, 14, 95);
+    lv_obj_set_size(s_home.progress, 184, 4);
+    lv_obj_set_style_radius(s_home.progress, 2, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_home.progress, lv_color_hex(grid), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_home.progress, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(s_home.progress, 2, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s_home.progress, lv_color_hex(accent), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(s_home.progress, LV_OPA_COVER, LV_PART_INDICATOR);
 
-    block(s_screen, 13, 169, 214, 53, 12, sheet);
-    small(25, 176, 82, ink, "上次喂奶");
-    s_home.last_time = text_at(s_screen, 109, 176, 106, &feeding_font_16, ink, LV_TEXT_ALIGN_RIGHT, "");
-    s_home.last_elapsed = small(25, 196, 125, muted, "");
-    s_home.last_amount = text_at(s_screen, 151, 196, 64, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "");
+    small(20, 183, 72, muted, "上次喂奶");
+    s_home.last_time = text_at(s_screen, 20, 201, 135, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, "");
+    s_home.last_elapsed = text_at(s_screen, 94, 183, 126, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "");
+    s_home.last_amount = text_at(s_screen, 156, 207, 64, &feeding_font_16, ink, LV_TEXT_ALIGN_RIGHT, "");
 
-    s_home.feedback = center(13, 225, 214, &feeding_font_16, accent, "");
-    s_home.action_card = block(s_screen, 13, 249, 214, 41, 12, s_palette->home_action);
-    s_home.action = center(20, 255, 200, &feeding_font_24, ink, "");
-    s_home.keys = center(10, 295, 220, &feeding_font_16, muted, "");
+    s_home.feedback = center(14, 229, 212, &feeding_font_16, accent, "");
+    s_home.action_card = block(s_screen, 24, 252, 192, 36, 9, s_palette->home_action);
+    s_home.action = text_at(s_home.action_card, 0, 3, 192, &feeding_font_24,
+                            ink, LV_TEXT_ALIGN_CENTER, "");
+
+    s_home.shortcuts = block(s_screen, 14, 298, 212, 20, 0, paper);
+    text_at(s_home.shortcuts, 5, 0, 52, &feeding_font_16, muted, LV_TEXT_ALIGN_LEFT, "↑ 趋势");
+    text_at(s_home.shortcuts, 63, 0, 86, &feeding_font_16, muted, LV_TEXT_ALIGN_CENTER, "长按 菜单");
+    s_home.down = text_at(s_home.shortcuts, 155, 0, 52, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "");
+    s_home.attention_hint = center(14, 298, 212, &feeding_font_16, muted, "中键确认后可继续记录");
 }
 
 static void set_text(lv_obj_t *label, const char *value)
@@ -188,7 +219,11 @@ static void home_timestamp(char *buffer, size_t size, uint32_t stamp, const feed
 
 static void draw_home_header(const feeding_view_t *view)
 {
-    char date[32], battery[16] = "";
+    char date[32], battery[16] = "", today[20] = "";
+    bool show_today = view->clock_ready && view->storage_ready;
+    if (show_today) {
+        snprintf(today, sizeof(today), "%u 次", view->today_count);
+    }
     if (view->clock_ready) {
         movement_date_t now = movement_date_decode(view->now);
         snprintf(date, sizeof(date), "%d月%d日", now.month, now.day);
@@ -203,18 +238,20 @@ static void draw_home_header(const feeding_view_t *view)
         unsigned level = view->battery <= 5 ? 0 : (view->battery + 24) / 25;
         snprintf(battery, sizeof(battery), "%s  %d%%", levels[level], view->battery);
     }
+    set_text(s_home.today_label, show_today ? "今日" : "");
+    set_text(s_home.today_count, today);
     set_text(s_home.date, date);
     set_text(s_home.battery, battery);
 }
 
 static void draw_home_reminder(const feeding_view_t *view)
 {
-    char countdown[36], time[20];
+    char countdown[36] = "", seconds[8] = "", time[20] = "";
     const char *label = "下次提醒";
     const char *value = view->has_latest ? "暂未安排" : "等待首笔记录";
-    const char *detail = view->has_latest ? "可在设置中调整" : "记一笔后开始计时";
-    const lv_font_t *font = &feeding_font_24;
+    const char *detail = view->has_latest ? "可在设置中调整" : "按中键记一笔";
     uint32_t card = sheet;
+    bool show_progress = false;
     if (!view->storage_ready) {
         value = "存储不可用";
         detail = "暂时无法保存记录";
@@ -225,25 +262,29 @@ static void draw_home_reminder(const feeding_view_t *view)
         label = "提醒待确认";
         value = "已到时间";
         home_timestamp(time, sizeof(time), view->due, view);
-        detail = time;
+        detail = view->sound_failed ? "声音播放失败" : "";
         card = s_palette->home_alarm;
     } else {
         switch (view->alarm) {
         case FEED_ALARM_WAITING: {
             uint32_t left = view->due - view->now;
-            label = "距下次提醒";
             home_timestamp(time, sizeof(time), view->due, view);
-            detail = time;
+            detail = "";
             if (left >= MOVEMENT_DAY) {
                 snprintf(countdown, sizeof(countdown), "%u 天 %02u:%02u", (unsigned)(left / MOVEMENT_DAY),
                          (unsigned)(left / MOVEMENT_HOUR % 24), (unsigned)(left / 60 % 60));
+                value = countdown;
             } else {
-                snprintf(countdown, sizeof(countdown), "%02u:%02u:%02u", (unsigned)(left / MOVEMENT_HOUR),
-                         (unsigned)(left / 60 % 60), (unsigned)(left % 60));
-                font = &s_countdown_font;
+                snprintf(countdown, sizeof(countdown), "%02u:%02u", (unsigned)(left / MOVEMENT_HOUR),
+                         (unsigned)(left / 60 % 60));
+                snprintf(seconds, sizeof(seconds), ":%02u", (unsigned)(left % 60));
             }
-            value = countdown;
-            card = highlight;
+            show_progress = view->has_latest && view->latest <= view->now;
+            if (show_progress) {
+                uint64_t elapsed = view->now - view->latest;
+                lv_bar_set_value(s_home.progress, elapsed * 100 / (view->due - view->latest), LV_ANIM_OFF);
+            }
+            card = s_palette->home_timer;
             break;
         }
         case FEED_ALARM_FIRE:
@@ -251,8 +292,8 @@ static void draw_home_reminder(const feeding_view_t *view)
         case FEED_ALARM_SETTLED:
             value = view->alarm == FEED_ALARM_SETTLED ? "提醒已处理" : "已到提醒时间";
             home_timestamp(time, sizeof(time), view->due, view);
-            detail = time;
-            card = highlight;
+            detail = "";
+            card = s_palette->home_timer;
             break;
         case FEED_ALARM_NONE:
             if (view->silent) {
@@ -265,13 +306,20 @@ static void draw_home_reminder(const feeding_view_t *view)
             break;
         }
     }
-    if (lv_obj_get_style_text_font(s_home.reminder_value, LV_PART_MAIN) != font) {
-        lv_obj_set_style_text_font(s_home.reminder_value, font, LV_PART_MAIN);
-        lv_obj_set_y(s_home.reminder_value, 102 - lv_font_get_line_height(font) / 2);
+    bool show_clock = seconds[0] != '\0';
+    lv_obj_set_flag(s_home.countdown, LV_OBJ_FLAG_HIDDEN, !show_clock);
+    lv_obj_set_flag(s_home.seconds, LV_OBJ_FLAG_HIDDEN, !show_clock);
+    lv_obj_set_flag(s_home.reminder_value, LV_OBJ_FLAG_HIDDEN, show_clock);
+    lv_obj_set_flag(s_home.progress, LV_OBJ_FLAG_HIDDEN, !show_progress);
+    if (show_clock) {
+        set_text(s_home.countdown, countdown);
+        set_text(s_home.seconds, seconds);
+    } else {
+        set_text(s_home.reminder_value, value);
     }
     set_background(s_home.reminder_card, card);
     set_text(s_home.reminder_label, label);
-    set_text(s_home.reminder_value, value);
+    set_text(s_home.reminder_time, time);
     set_text(s_home.reminder_detail, detail);
 }
 
@@ -280,7 +328,11 @@ static void draw_home_last_record(const feeding_view_t *view)
     char time[20] = "暂无记录";
     char elapsed[32] = "", amount[16] = "";
     if (view->has_latest) {
-        home_timestamp(time, sizeof(time), view->latest, view);
+        if (view->clock_ready && view->latest / MOVEMENT_DAY == view->now / MOVEMENT_DAY) {
+            feeding_ui_time(time, sizeof(time), view->latest, false);
+        } else {
+            home_timestamp(time, sizeof(time), view->latest, view);
+        }
         if (view->clock_ready && view->latest <= view->now) {
             unsigned minutes = (view->now - view->latest) / 60;
             if (minutes == 0) {
@@ -310,22 +362,29 @@ static void draw_home(const feeding_view_t *view)
     draw_home_reminder(view);
     draw_home_last_record(view);
 
-    const char *action = "中键  记一笔";
-    const char *keys = view->quick_fill ? "↑趋势  长按中键 菜单  ↓补填" : "↑趋势  长按中键 菜单  ↓今日";
+    const char *action = "记一笔";
     const char *feedback = view->notice ? view->notice : "";
+    char wait[32];
+    uint32_t action_color = s_palette->home_action;
     if (view->attention) {
-        action = "中键  确认提醒";
-        keys = "确认后可继续记录";
-        feedback = view->sound_failed ? "声音播放失败" : "";
+        action = "确认提醒";
+        feedback = "";
     } else if (!view->storage_ready) {
         action = "暂不可记录";
+        action_color = paper;
     } else if (!view->clock_ready) {
-        action = "中键  校时";
+        action = "校时";
+    } else if (view->record_wait) {
+        snprintf(wait, sizeof(wait), "%u 秒后可记", view->record_wait);
+        action = wait;
+        action_color = sheet;
     }
-    set_background(s_home.action_card, view->storage_ready ? s_palette->home_action : sheet);
+    set_background(s_home.action_card, action_color);
+    lv_obj_set_flag(s_home.shortcuts, LV_OBJ_FLAG_HIDDEN, view->attention);
+    lv_obj_set_flag(s_home.attention_hint, LV_OBJ_FLAG_HIDDEN, !view->attention);
     set_text(s_home.feedback, feedback);
     set_text(s_home.action, action);
-    set_text(s_home.keys, keys);
+    set_text(s_home.down, view->quick_fill ? "↓ 补填" : "↓ 今日");
 }
 
 static void draw_list(const feeding_view_t *view)
@@ -639,7 +698,7 @@ void feeding_ui_draw(const feeding_view_t *view)
 {
     if (!s_screen) {
         s_screen = lv_screen_active();
-        s_countdown_font = lv_font_montserrat_36;
+        s_countdown_font = lv_font_montserrat_48;
         s_countdown_font.get_glyph_dsc = countdown_glyph;
         lv_obj_remove_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_style_pad_all(s_screen, 0, 0);

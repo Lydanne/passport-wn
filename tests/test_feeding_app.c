@@ -4,7 +4,7 @@
 
 static feeding_data_t flash;
 static bool fail_save;
-static unsigned tone_count, confirmations;
+static unsigned tone_count, confirmations, rejections;
 static unsigned tone_volume;
 static feeding_view_t view;
 
@@ -84,6 +84,7 @@ esp_err_t feeding_store_save(const feeding_data_t *data)
 }
 
 void feeding_sound_saved(void) { ++confirmations; }
+void feeding_sound_blocked(void) { ++rejections; }
 
 void feeding_sound_start(uint8_t volume)
 {
@@ -162,36 +163,53 @@ int main(void)
     assert(s_record.stamp == initial);
     fail_save = false;
     press(BSP_BTN_OK, false, start + second);
-    assert(s_page == PAGE_HOME && s_data.count == 1 && confirmations == 1);
+    assert(s_page == PAGE_HOME && s_data.count == 1 && confirmations == 1 && !rejections);
     const feeding_record_t *record = feeding_record_at(&s_data, 0);
     assert(record->stamp == initial && !record->ml && record->type == FEED_TYPE_UNKNOWN);
     assert(s_alarm.armed && s_alarm.due == initial + 5 * 60);
+    poll_alarm(start + second);
     render();
     assert(view.kind == FEED_UI_HOME && view.latest == initial && view.alarm == FEED_ALARM_WAITING);
-    assert(view.storage_ready && !view.latest_ml && strstr(view.notice, "下键补填"));
+    assert(view.storage_ready && !view.latest_ml && view.quick_fill && strcmp(view.notice, "已记一笔") == 0);
+    assert(view.today_count == 1 && view.record_wait == 59);
 
+    int64_t fill_deadline = s_quick_fill_until;
     press(BSP_BTN_OK, false, start + second);
-    assert(s_data.count == 1 && flash.count == 1 && confirmations == 1);
-    assert(s_alarm.due == initial + 5 * 60 && strstr(s_notice, "本次未记") && strstr(s_notice, "59"));
+    assert(s_data.count == 1 && flash.count == 1 && confirmations == 1 && rejections == 1);
+    assert(s_alarm.due == initial + 5 * 60 && strcmp(s_notice, "本次未记") == 0);
+    render();
+    assert(view.today_count == 1 && view.record_wait == 59 && view.quick_fill);
+    assert(s_quick_fill_until == fill_deadline && s_notice_until < fill_deadline);
 
-    // Down, Center opens the latest entry. Type and mL can be added independently.
-    press(BSP_BTN_DOWN, false, start + second);
-    press(BSP_BTN_OK, false, start + second);
-    assert(s_page == PAGE_RECORD);
-    press(BSP_BTN_OK, false, start + second);
-    press(BSP_BTN_UP, false, start + second);
-    press(BSP_BTN_OK, false, start + second);
-    press(BSP_BTN_DOWN, false, start + second);
-    press(BSP_BTN_OK, false, start + second);
-    press(BSP_BTN_UP, true, start + second);
-    press(BSP_BTN_OK, false, start + second);
-    press(BSP_BTN_DOWN, false, start + second);
-    press(BSP_BTN_DOWN, false, start + second);
-    press(BSP_BTN_OK, false, start + second);
+    // The rejection message expires before the original quick-fill shortcut.
+    int64_t edit_at = start + 5 * second;
+    assert(expire_feedback(edit_at) && !s_notice && s_quick_fill_id);
+    press(BSP_BTN_DOWN, false, edit_at);
+    assert(s_page == PAGE_RECORD && s_record_from_home && s_record.id == record->id);
+    press(BSP_BTN_OK, false, edit_at);
+    press(BSP_BTN_UP, false, edit_at);
+    press(BSP_BTN_OK, false, edit_at);
+    press(BSP_BTN_DOWN, false, edit_at);
+    press(BSP_BTN_OK, false, edit_at);
+    press(BSP_BTN_UP, true, edit_at);
+    press(BSP_BTN_OK, false, edit_at);
+    press(BSP_BTN_DOWN, false, edit_at);
+    press(BSP_BTN_DOWN, false, edit_at);
+    press(BSP_BTN_OK, false, edit_at);
+    assert(s_page == PAGE_HOME);
+    press(BSP_BTN_DOWN, false, edit_at);
     assert(s_page == PAGE_HISTORY && s_data.count == 1 && confirmations == 1);
     assert(feeding_record_at(&s_data, 0)->ml == 10 && feeding_record_at(&s_data, 0)->type == FEED_TYPE_NURSING);
     render();
     assert(view.row_count == 1 && strstr(view.rows[0].value, "10 mL"));
+
+    return_home(start + 59 * second);
+    poll_alarm(start + 59 * second);
+    render();
+    assert(view.record_wait == 1 && view.today_count == 1);
+    poll_alarm(start + 60 * second);
+    render();
+    assert(view.record_wait == 0 && view.today_count == 1);
 
     // The app selects a deadline wait even after the screen goes off.
     int64_t deadline = start + 300 * second;
@@ -318,7 +336,8 @@ int main(void)
     press(BSP_BTN_OK, false, fake_now);
     assert(s_data.count == 3 && confirmations == 2);
     press(BSP_BTN_OK, false, fake_now);
-    assert(s_data.count == 3 && confirmations == 2 && strstr(s_notice, "60"));
+    render();
+    assert(s_data.count == 3 && confirmations == 2 && rejections == 1 && view.record_wait == 60);
     go(PAGE_MENU, MENU_SETTINGS);
     press(BSP_BTN_OK, false, fake_now);
     s_focus = SET_RECORD_GUARD;
@@ -328,7 +347,9 @@ int main(void)
     assert(flash.record_guard_disabled && s_data.record_guard_disabled);
     return_home(fake_now);
     press(BSP_BTN_OK, false, fake_now);
-    assert(s_data.count == 4 && confirmations == 2);
+    assert(s_data.count == 4 && confirmations == 2 && rejections == 1);
+    render();
+    assert(view.record_wait == 0 && view.today_count == 2);
     go(PAGE_MENU, MENU_REFERENCE);
     press(BSP_BTN_OK, false, fake_now);
     render();
@@ -528,12 +549,14 @@ int main(void)
     int64_t record_at = clear_at + 2 * second;
     uint32_t last_second = s_now + MOVEMENT_DAY - 1;
     feeding_clear_records(&s_data);
+    s_data.record_guard_disabled = 0;
     assert(apply_clock((movement_clock_sample_t){last_second, record_at}, record_at));
     press(BSP_BTN_OK, false, record_at);
     uint64_t recent_id = feeding_latest(&flash)->id;
     assert(poll_alarm(record_at + second));
     render();
     assert(view.quick_fill && view.now / MOVEMENT_DAY > view.latest / MOVEMENT_DAY);
+    assert(view.today_count == 0 && view.record_wait == 59);
     press(BSP_BTN_DOWN, false, record_at + second);
     assert(s_page == PAGE_RECORD && s_record_from_home && s_record.id == recent_id && s_record.stamp == last_second);
     s_record.ml = 75;

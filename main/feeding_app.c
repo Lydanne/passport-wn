@@ -81,7 +81,7 @@ static page_t s_page, s_clock_back, s_hours_back, s_settings_destination;
 static const feeding_record_t *s_day_records[FEEDING_CAPACITY];
 static uint32_t s_now, s_clock_seed;
 static unsigned s_alarm_interval;
-static int64_t s_notice_until, s_alarm_retry_at;
+static int64_t s_notice_until, s_quick_fill_until, s_alarm_retry_at;
 static const char *s_notice;
 static uint64_t s_quick_fill_id;
 static char s_record_wait_notice[48];
@@ -126,7 +126,20 @@ static void notify(const char *message, int64_t at)
 {
     s_notice = message;
     s_notice_until = at + 3500000;
-    s_quick_fill_id = 0;
+}
+
+static bool expire_feedback(int64_t now)
+{
+    bool changed = false;
+    if (s_notice && now >= s_notice_until) {
+        s_notice = NULL;
+        changed = true;
+    }
+    if (s_quick_fill_id && now >= s_quick_fill_until) {
+        s_quick_fill_id = 0;
+        changed = true;
+    }
+    return changed;
 }
 
 static bool persist(void)
@@ -495,8 +508,15 @@ static void save_record(bool append, int64_t at)
     if (append) {
         unsigned wait = feeding_record_wait(&s_data, s_record.stamp);
         if (wait) {
-            snprintf(s_record_wait_notice, sizeof(s_record_wait_notice), "本次未记 · 请等 %u 秒", wait);
-            notify(s_record_wait_notice, at);
+            if (s_page == PAGE_HOME) {
+                notify("本次未记", at);
+            } else {
+                snprintf(s_record_wait_notice, sizeof(s_record_wait_notice), "本次未记 · 请等 %u 秒", wait);
+                notify(s_record_wait_notice, at);
+            }
+            if (!s_data.record_silent) {
+                feeding_sound_blocked();
+            }
             return;
         }
     }
@@ -518,9 +538,10 @@ static void save_record(bool append, int64_t at)
     }
     if (append) {
         go(PAGE_HOME, 0);
-        notify("已记一笔 · 下键补填", at);
+        notify("已记一笔", at);
         s_quick_fill_id = feeding_record_at(&s_data, 0)->id;
-        s_notice_until = at + 8000000;
+        s_quick_fill_until = at + 8000000;
+        s_notice_until = s_quick_fill_until;
         if (!s_data.record_silent) {
             feeding_sound_saved();
         }
@@ -539,7 +560,7 @@ static void home_action(bsp_btn_t button, bool held, int64_t input_at, int64_t n
         go(PAGE_WEEK, 0);
     } else if (button == BSP_BTN_DOWN) {
         unsigned index;
-        const feeding_record_t *quick = input_at < s_notice_until
+        const feeding_record_t *quick = input_at < s_quick_fill_until
             ? feeding_find_record(&s_data, s_quick_fill_id, &index) : NULL;
         if (quick) {
             open_record(quick, index, true);
@@ -1606,6 +1627,12 @@ static void render(void)
         view.now = s_now;
         view.alarm = feeding_alarm_check(&s_alarm, s_now);
         view.silent = !s_data.settings.enabled;
+        if (s_clock_ready && s_storage) {
+            feeding_day_t days[7];
+            feeding_week(&s_data, s_now / MOVEMENT_DAY, days);
+            view.today_count = days[6].count;
+            view.record_wait = feeding_record_wait(&s_data, s_now);
+        }
         if (!view.silent && s_clock_ready && s_data.birth.interval_mode != FEED_INTERVAL_MANUAL &&
             !s_alarm_interval) {
             view.interval_hint = auto_interval_hint(&s_data.settings, s_data.birth);
@@ -1916,11 +1943,7 @@ void app_main(void)
                 dirty = true;
             }
         }
-        if (s_notice && now >= s_notice_until) {
-            s_notice = NULL;
-            s_quick_fill_id = 0;
-            dirty = true;
-        }
+        dirty |= expire_feedback(now);
         bool sound_error = feeding_sound_failed();
         dirty |= s_attention && sound_error != last_sound_error;
         last_sound_error = sound_error;

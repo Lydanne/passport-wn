@@ -27,10 +27,10 @@ interface rendered these examples with sample records.
 
 | Screen area | How to read it |
 | --- | --- |
-| Status line | The date and battery level. A clock confirmation prompt appears when time is unconfirmed. |
-| Reminder card | The large figure counts down to the reminder. The date and time appear below it. The card also reports when reminders are off or waiting for the first record. |
+| Status line | Today's saved feed count, the date, and the battery level. The count appears once the clock and storage are ready. |
+| Reminder card | The upper-right corner gives the scheduled time, including the date when needed. The countdown emphasizes hours and minutes, with smaller seconds. When a reminder is based on the last feed, the bar fills as the interval elapses. |
 | Last feed | The last feeding time, elapsed time, and amount consumed when entered. |
-| Center action and shortcuts | The large action normally saves a feed. During a reminder, it acknowledges the alert. Use Down to open the just-saved entry while its edit prompt is visible. |
+| Center action and shortcuts | Press Center to log a feed or acknowledge an active reminder. During duplicate protection, this area shows how many seconds until another feed can be logged. Press Down while the bottom-right shortcut shows Edit to open the just-saved entry. |
 
 ![Editing after midnight, saving settings, mixed feeding, hourly distribution, and import preview](feeding-assistant/feature-screens.png)
 
@@ -74,9 +74,11 @@ flowchart TD
 - The hourly chart counts feeds during each of the day's 24 hours. It highlights
   a peak only when one hour has the highest count. Paginated views show the
   current and total page numbers.
-- Duplicate protection starts enabled and shows a wait in seconds after a
-  second attempt within one minute. Settings provides separate controls for
-  duplicate protection, the confirmation tone, and the dark theme.
+- Duplicate protection starts enabled. After a save, Home shows how many
+  seconds remain in the one-minute protection window. Pressing Center during
+  that window shows that the attempt was blocked and plays a short, low tone.
+  The original edit shortcut remains available for its full eight seconds.
+  The record sound setting controls both the success and rejection sounds.
 - Undo Latest Feed removes the most recently saved or imported entry. Check
   its time before confirming. In Settings, Clear Records shows the total
   before confirmation. Clearing the log cancels scheduled reminders and keeps
@@ -199,6 +201,7 @@ flashing the corresponding build.
 | --- | --- |
 | Boot and sync from the phone | Sync closes the hotspot and returns home. The date, battery level, and countdown are readable. |
 | Press Center once while Home is lit | A single entry is saved. The selected sound setting applies. Press Down during the prompt to open that entry. |
+| With duplicate protection and record sounds enabled, press Center again within a minute of saving | The count stays the same and the device plays a short, low tone. The wait remains visible until the Log Feed action returns. |
 | Enable a reminder and wait for the screen to turn off | The reminder sounds on time while the device is powered, the clock is set, and the volume is nonzero. Center acknowledges the alert. A separate press logs a feed. |
 | Upgrade an older build using the app image with a compatible layout | The log, date of birth, and settings remain available. If the old setup selected only a formula product, confirm the feeding pattern. |
 | Export and reimport the same backup | Existing entries are retained, and the device displays the new or uncertain entries it found. |
