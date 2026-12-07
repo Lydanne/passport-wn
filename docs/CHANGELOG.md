@@ -12,6 +12,13 @@
 
 ## Unreleased
 
+## v0.2.0-passport-wn - 2026-12-07
+
+- Enter a birth date and time to the minute. Home shows the baby's elapsed age, switches to days at 24 hours, and switches to completed months at one month. The first-week formula references use the applicable age stage.
+- A single press saves the feeding time, configured method, and default volume. Saving a manual correction records its edit time. Yellow dots mark entries with no manual edits, and green dots mark saved corrections.
+- A repeat press blocked by duplicate protection plays two short descending notes.
+- The first boot after upgrading clears older feeding records and settings. The current backup format stores the last edit time with each entry.
+
 ## v0.1.0-passport-wn - 2026-12-07
 
 - First release of Feeding Assistant. Press Center once to save a feed, then add its type or amount later. The device keeps up to 1,024 entries locally and provides daily history, a seven-day trend, and hourly distribution.
