@@ -42,7 +42,10 @@ void feeding_apply_birth_defaults(feeding_settings_t *settings, uint16_t birth_d
 bool feeding_record_valid(feeding_record_t record)
 {
     return movement_stamp_valid(record.stamp) && record.ml <= FEEDING_MAX_ML &&
-           record.type < FEED_TYPE_COUNT && !record.reserved &&
+           record.type < FEED_TYPE_COUNT &&
+           !(record.flags & ~(FEED_RECORD_DEFAULTS | FEED_RECORD_TYPE_CONFIRMED | FEED_RECORD_AMOUNT_CONFIRMED)) &&
+           (record.type != FEED_TYPE_UNKNOWN || !(record.flags & FEED_RECORD_TYPE_CONFIRMED)) &&
+           (record.ml || !(record.flags & FEED_RECORD_AMOUNT_CONFIRMED)) &&
            (!record.edited_at || movement_stamp_valid(record.edited_at - 1));
 }
 
@@ -117,7 +120,8 @@ bool feeding_validate(const feeding_data_t *data)
         !movement_stamp_valid(settings->first_at) || settings->volume > 100 ||
         settings->enabled > 1 || settings->special > 1 || settings->dark > 1 ||
         settings->interval_min < FEEDING_MIN_INTERVAL || settings->interval_min > FEEDING_MAX_INTERVAL ||
-        settings->reserved || settings->birth_defaults_set > 1 || settings->default_ml > FEEDING_MAX_ML ||
+        settings->use_fixed_fallback > 1 || settings->birth_defaults_set > 1 ||
+        settings->default_ml > FEEDING_MAX_ML ||
         data->preparation_configured > 1 ||
         (data->preparation_configured && data->plans[FEEDING_PREPARATION_SLOT].type != FEED_TYPE_POWDER) ||
         settings->pattern >= FEED_PATTERN_COUNT ||
@@ -301,6 +305,16 @@ unsigned feeding_interval_minutes(const feeding_settings_t *settings, feeding_bi
     return age.months >= 1 && age.months < 6 ? 180 : 0;
 }
 
+unsigned feeding_reminder_minutes(const feeding_settings_t *settings, feeding_birth_settings_t birth,
+                                  bool clock_valid, uint32_t now)
+{
+    unsigned minutes = feeding_interval_minutes(settings, birth, clock_valid, now);
+    if (!minutes && birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA && settings->use_fixed_fallback) {
+        return settings->interval_min;
+    }
+    return minutes;
+}
+
 static unsigned record_slot(const feeding_data_t *data, unsigned index)
 {
     return (data->head + FEEDING_CAPACITY - 1 - index) % FEEDING_CAPACITY;
@@ -385,9 +399,10 @@ bool feeding_update(feeding_data_t *data, unsigned index, feeding_record_t recor
         return false;
     }
     feeding_record_t *existing = &data->records[record_slot(data, index)];
-    if (!feeding_record_same_values(existing, &record)) {
+    bool changed = !feeding_record_same_values(existing, &record);
+    if (changed || record.flags != existing->flags) {
         record.id = existing->id;
-        record.edited_at = now + 1;
+        record.edited_at = changed ? now + 1 : existing->edited_at;
         *existing = record;
     }
     return true;
@@ -423,8 +438,11 @@ void feeding_week(const feeding_data_t *data, int end_day, feeding_day_t days[7]
         if (age >= 0 && age < 7) {
             feeding_day_t *day = &days[6 - age];
             ++day->count;
-            day->known_count += record->ml != 0;
-            day->total_ml += record->ml;
+            if (record->flags & FEED_RECORD_AMOUNT_CONFIRMED) {
+                day->confirmed_ml += record->ml;
+            } else {
+                day->pending_ml += record->ml;
+            }
         }
     }
 }
@@ -506,7 +524,8 @@ static uint32_t due_at(const feeding_data_t *data, uint32_t now)
     }
     // Ignore entries shifted into the future by a backward clock correction.
     const feeding_record_t *latest = feeding_latest_through(data, now);
-    unsigned minutes = feeding_interval_minutes(&data->settings, data->birth, true, now);
+    // The interval belongs to this feeding. An age transition affects the next entry.
+    unsigned minutes = latest ? feeding_reminder_minutes(&data->settings, data->birth, true, latest->stamp) : 0;
     uint32_t due = latest ? (minutes ? latest->stamp + minutes * 60u : 0) : data->settings.first_at;
     return movement_stamp_valid(due) ? due : 0;
 }

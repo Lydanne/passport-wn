@@ -121,6 +121,10 @@ int main(void)
     assert(feeding_store_save(&data) == ESP_OK);
     assert(feeding_store_open(&data) == ESP_OK && data.count == 1);
     assert(data.preparation_configured && data.plans[FEEDING_PREPARATION_SLOT].water_c == 70);
+    flash_data.version = FEEDING_VERSION_WITHOUT_CONFIRMATION;
+    assert(feeding_store_open(&data) == ESP_OK && data.version == FEEDING_VERSION);
+    assert(data.count == 1 && data.preparation_configured && !data.settings.use_fixed_fallback);
+    assert(feeding_record_at(&data, 0)->ml == 100 && !feeding_record_at(&data, 0)->flags);
 
     // The first start replaces an old snapshot with the current empty format.
     seed_previous_snapshot();

@@ -118,6 +118,10 @@ run_static_checks() {
         main/movement_log.c main/movement_clock.c main/movement_idle.c \
         "${dead_strip_flag}" -o "${test_dir}/test_feeding_app"
     "${test_dir}/test_feeding_app"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror \
+        -Itests/feeding_stubs -Itests/bsp_stubs -Icomponents/bsp/include -Imain \
+        tests/test_feeding_sound.c -o "${test_dir}/test_feeding_sound"
+    "${test_dir}/test_feeding_sound"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/test_feeding_backup.c main/feeding_backup.c main/feeding_model.c main/movement_log.c \
         -o "${test_dir}/test_feeding_backup"

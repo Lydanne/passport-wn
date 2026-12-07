@@ -3,7 +3,8 @@
 #include "movement_log.h"
 
 enum {
-    FEEDING_VERSION = 5,
+    FEEDING_VERSION = 6,
+    FEEDING_VERSION_WITHOUT_CONFIRMATION = 5,
     FEEDING_CAPACITY = 1024,
     FEEDING_PLAN_SLOTS = 4,
     FEEDING_PREPARATION_SLOT = FEEDING_PLAN_SLOTS - 1,
@@ -35,12 +36,18 @@ typedef enum {
     FEED_BASIS_NONE, FEED_BASIS_WHO, FEED_BASIS_CDC, FEED_BASIS_CHINA, FEED_BASIS_COUNT,
 } feeding_basis_t;
 
+enum {
+    FEED_RECORD_DEFAULTS = 1 << 0,
+    FEED_RECORD_TYPE_CONFIRMED = 1 << 1,
+    FEED_RECORD_AMOUNT_CONFIRMED = 1 << 2,
+};
+
 // Keep the timestamp without adding padding to each stored record.
 typedef struct __attribute__((packed, aligned(4))) {
     uint32_t stamp;
     uint16_t ml; // Zero means the amount is unknown.
     uint8_t type;
-    uint8_t reserved;
+    uint8_t flags;
     uint64_t id;
     uint32_t edited_at; // Local timestamp plus one. Zero means no recorded manual edit.
 } feeding_record_t;
@@ -59,7 +66,7 @@ typedef struct {
     uint32_t first_at;
     uint16_t interval_min;
     uint16_t default_ml; // Zero uses the applicable general single-feed reference.
-    uint8_t enabled, volume, formula_type, special, dark, pattern, birth_defaults_set, reserved;
+    uint8_t enabled, volume, formula_type, special, dark, pattern, birth_defaults_set, use_fixed_fallback;
 } feeding_settings_t;
 
 typedef enum {
@@ -96,7 +103,7 @@ typedef struct {
 } feeding_age_t;
 
 typedef struct {
-    unsigned count, known_count, total_ml;
+    unsigned count, confirmed_ml, pending_ml;
 } feeding_day_t;
 
 typedef struct {
@@ -145,6 +152,8 @@ feeding_guide_t feeding_guide(const feeding_settings_t *settings, feeding_age_t 
 feeding_amount_range_t feeding_general_amount_per_feed(feeding_guide_t guide);
 unsigned feeding_record_default_ml(const feeding_settings_t *settings, feeding_age_t age);
 unsigned feeding_interval_minutes(const feeding_settings_t *settings, feeding_birth_settings_t birth,
+                                  bool clock_valid, uint32_t now);
+unsigned feeding_reminder_minutes(const feeding_settings_t *settings, feeding_birth_settings_t birth,
                                   bool clock_valid, uint32_t now);
 const feeding_record_t *feeding_record_at(const feeding_data_t *data, unsigned index);
 const feeding_record_t *feeding_find_record(const feeding_data_t *data, uint64_t id, unsigned *index);
