@@ -5,7 +5,7 @@
 enum { FEED_UI_MAX_ROWS = 8, FEED_UI_ROWS_ON_SCREEN = 4 };
 
 typedef enum {
-    FEED_UI_HOME, FEED_UI_LIST, FEED_UI_WEEK, FEED_UI_HOURS, FEED_UI_REFERENCE, FEED_UI_SOURCE,
+    FEED_UI_HOME, FEED_UI_LIST, FEED_UI_WEEK, FEED_UI_HOURS, FEED_UI_REFERENCE,
 } feeding_ui_kind_t;
 
 typedef enum {
@@ -24,6 +24,7 @@ typedef struct {
     const char *name;
     char value[48];
     feeding_row_status_t status;
+    bool needs_review;
 } feeding_ui_row_t;
 
 typedef struct {
@@ -46,12 +47,11 @@ typedef struct {
     feeding_day_t week[7];
     feeding_hours_t hours;
     const feeding_plan_t *preparation;
+    bool preparation_saved;
     feeding_guide_t guide;
     feeding_reference_page_t reference_page;
     unsigned reference_type, reference_month;
     bool powdered, reference_age_known;
-    char source_edit[FEEDING_SOURCE_CHARS + 1];
-    unsigned source_cursor;
 } feeding_view_t;
 
 void feeding_ui_draw(const feeding_view_t *view);

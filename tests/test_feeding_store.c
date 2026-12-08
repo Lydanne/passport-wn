@@ -126,6 +126,30 @@ int main(void)
     assert(data.count == 1 && data.preparation_configured && !data.settings.use_fixed_fallback);
     assert(feeding_record_at(&data, 0)->ml == 100 && !feeding_record_at(&data, 0)->flags);
 
+    data.records[0].flags = FEED_RECORD_AMOUNT_CONFIRMED;
+    data.settings.use_fixed_fallback = 1;
+    data.settings.enabled = 0;
+    data.settings.pattern = FEED_PATTERN_NURSING;
+    data.clock_seed = 1000;
+    assert(feeding_store_save(&data) == ESP_OK);
+    flash_data.version = FEEDING_VERSION_WITH_CONFIRMATION;
+    flash_data.birth_guide_done = UINT8_MAX;
+    assert(feeding_store_open(&data) == ESP_OK && data.version == FEEDING_VERSION);
+    assert(data.count == 1 && data.settings.use_fixed_fallback && data.preparation_configured);
+    assert(!data.settings.enabled && data.settings.pattern == FEED_PATTERN_NURSING);
+    assert(data.birth_guide_done && !data.birth.birth_day);
+    assert(feeding_record_at(&data, 0)->flags == FEED_RECORD_AMOUNT_CONFIRMED);
+    assert(strcmp(data.plans[FEEDING_PREPARATION_SLOT].reference, "TEST-PRODUCT") == 0);
+
+    data.plans[FEEDING_PREPARATION_SLOT] = feeding_preparation_for_save(70, FEED_BASIS_WHO);
+    data.clock_seed = 0;
+    assert(feeding_store_save(&data) == ESP_OK);
+    flash_data.version = FEEDING_VERSION_WITH_PREPARATION_PRESETS;
+    assert(feeding_store_open(&data) == ESP_OK && data.count == 1 && data.preparation_configured);
+    assert(!data.birth_guide_done && !data.settings.enabled);
+    assert(data.plans[FEEDING_PREPARATION_SLOT].water_c == 70);
+    assert(!data.plans[FEEDING_PREPARATION_SLOT].reference[0]);
+
     // The first start replaces an old snapshot with the current empty format.
     seed_previous_snapshot();
     fail_write = true;
@@ -134,7 +158,8 @@ int main(void)
     assert(feeding_store_open(&data) == ESP_OK);
     assert(flash_data.version == FEEDING_VERSION && flash_size == sizeof(data));
     assert(!data.count && !data.clock_seed && !data.birth.birth_day);
-    assert(!data.settings.default_ml && !data.settings.birth_defaults_set && !data.settings.enabled);
+    assert(!data.settings.default_ml && data.settings.birth_defaults_set && data.settings.enabled);
+    assert(data.settings.formula_type == FEED_TYPE_POWDER && !data.birth_guide_done);
     assert(feeding_append(&data, (feeding_record_t){.stamp = 220, .ml = 90, .edited_at = 401}));
     assert(feeding_store_save(&data) == ESP_OK);
     assert(feeding_store_open(&data) == ESP_OK && data.count == 1);

@@ -9,19 +9,24 @@ _Static_assert(sizeof(feeding_plan_t) == 36, "NVS plan layout");
 _Static_assert(sizeof(feeding_settings_t) == 16, "NVS settings layout");
 _Static_assert(offsetof(feeding_data_t, preparation_configured) == 239, "NVS preparation flag offset");
 _Static_assert(offsetof(feeding_data_t, birth) == 240, "NVS birth settings offset");
+_Static_assert(offsetof(feeding_data_t, birth_guide_done) == 246, "NVS birth guide flag offset");
 _Static_assert(offsetof(feeding_data_t, records) == 256, "NVS record offset");
 _Static_assert(sizeof(feeding_data_t) == 20736, "NVS snapshot layout");
 
 // Limit CDC's first-days reminder example to the first three days.
 enum { FORMULA_FIRST_DAYS = 3, FORMULA_FIRST_WEEK = 7 };
+enum { INFANT_FORMULA_END_MONTH = 12, CDC_ROUTINE_MIN_MONTH = 2 };
 
 void feeding_defaults(feeding_data_t *data)
 {
     memset(data, 0, sizeof(*data));
     data->version = FEEDING_VERSION;
-    // The caregiver explicitly turns reminders on and chooses the interval.
+    data->settings.enabled = 1;
     data->settings.interval_min = 180;
     data->settings.volume = 55;
+    data->settings.pattern = FEED_PATTERN_FORMULA;
+    data->settings.formula_type = FEED_TYPE_POWDER;
+    data->settings.birth_defaults_set = 1;
     data->next_id = 1;
 }
 
@@ -82,7 +87,7 @@ static bool water_compatible(const feeding_plan_t *plan)
     case FEED_BASIS_CHINA:
         return plan->water_c >= 70;
     case FEED_BASIS_CDC:
-        return plan->from_month >= 2;
+        return plan->from_month >= CDC_ROUTINE_MIN_MONTH;
     default:
         return false;
     }
@@ -101,8 +106,9 @@ bool feeding_plan_valid(const feeding_plan_t *plan)
     if (plan->status != FEED_PLAN_VERIFIED) {
         return true;
     }
-    return plan->type != FEED_TYPE_UNKNOWN && has_reference(plan->reference) &&
-           (plan->max_ml || plan->water_c || plan->interval_units) &&
+    bool has_feeding_plan = plan->max_ml || plan->interval_units;
+    return plan->type != FEED_TYPE_UNKNOWN && (has_feeding_plan || plan->water_c) &&
+           (!has_feeding_plan || has_reference(plan->reference)) &&
            (!plan->water_c || (plan->type == FEED_TYPE_POWDER && water_compatible(plan)));
 }
 
@@ -112,7 +118,7 @@ bool feeding_validate(const feeding_data_t *data)
     if (data->version != FEEDING_VERSION || !movement_stamp_valid(data->clock_seed) ||
         !data->next_id || data->count > FEEDING_CAPACITY || data->head >= FEEDING_CAPACITY ||
         data->next_settled >= FEEDING_SETTLED_SLOTS || data->record_silent > 1 ||
-        data->record_guard_disabled > 1 ||
+        data->record_guard_disabled > 1 || data->birth_guide_done > 1 ||
         data->birth.interval_mode >= FEED_INTERVAL_MODE_COUNT ||
         data->birth.birth_minute > MOVEMENT_DAY / 60 ||
         (!data->birth.birth_day && data->birth.birth_minute) ||
@@ -199,6 +205,20 @@ bool feeding_uses_powder(const feeding_settings_t *settings)
 {
     return settings->formula_type == FEED_TYPE_POWDER &&
            (settings->pattern == FEED_PATTERN_FORMULA || settings->pattern == FEED_PATTERN_MIXED);
+}
+
+feeding_plan_t feeding_preparation_for_save(uint8_t water_c, uint8_t basis)
+{
+    // Presets cover powdered infant formula. The saved birth time determines current applicability.
+    feeding_plan_t preparation = {
+        .type = FEED_TYPE_POWDER, .status = FEED_PLAN_PENDING, .water_c = water_c, .basis = basis,
+        .from_month = basis == FEED_BASIS_CDC ? CDC_ROUTINE_MIN_MONTH : 0,
+        .through_month = INFANT_FORMULA_END_MONTH - 1,
+    };
+    if (water_c && water_compatible(&preparation)) {
+        preparation.status = FEED_PLAN_VERIFIED;
+    }
+    return preparation;
 }
 
 bool feeding_preparation_applies(const feeding_plan_t *preparation,

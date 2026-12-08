@@ -121,10 +121,13 @@ static void reminders(void)
     feeding_alarm_t alarm = {0};
     uint32_t before = stamp(6, 23, 58);
     uint32_t due = stamp(7, 0, 3);
+    feeding_alarm_rebase(&alarm, &data, true, before);
+    assert(feeding_alarm_check(&alarm, before) == FEED_ALARM_NONE); // Waiting for the first feed.
     assert(feeding_append(&data, (feeding_record_t){.stamp = before}));
     data.settings.interval_min = 5;
+    data.settings.enabled = 0;
     feeding_alarm_rebase(&alarm, &data, true, before);
-    assert(feeding_alarm_check(&alarm, before) == FEED_ALARM_NONE); // Off by default.
+    assert(feeding_alarm_check(&alarm, before) == FEED_ALARM_NONE);
     data.settings.enabled = 1;
     feeding_alarm_rebase(&alarm, &data, false, 0);
     assert(feeding_alarm_check(&alarm, due) == FEED_ALARM_NONE); // Time needs confirmation.
@@ -234,7 +237,26 @@ static void preparation_rules(void)
     assert(!feeding_plan_valid(preparation));
     preparation->from_month = 2;
     preparation->reference[0] = '\0';
+    assert(feeding_plan_valid(preparation));
+    preparation->min_ml = 60;
+    preparation->max_ml = 90;
     assert(!feeding_plan_valid(preparation));
+
+    *preparation = feeding_preparation_for_save(45, FEED_BASIS_NONE);
+    assert(feeding_validate(&data) && preparation->water_c == 45);
+    assert(!feeding_preparation_applies(preparation, &data.settings, age_in_month(2)));
+    *preparation = feeding_preparation_for_save(69, FEED_BASIS_CHINA);
+    assert(feeding_validate(&data) && preparation->status == FEED_PLAN_PENDING);
+    *preparation = feeding_preparation_for_save(45, FEED_BASIS_CDC);
+    assert(feeding_validate(&data) && preparation->status == FEED_PLAN_VERIFIED);
+    assert(!feeding_preparation_applies(preparation, &data.settings, (feeding_age_t){0}));
+    assert(!feeding_preparation_applies(preparation, &data.settings, age_in_month(1)));
+    assert(feeding_preparation_applies(preparation, &data.settings, age_in_month(2)));
+    assert(feeding_preparation_applies(preparation, &data.settings, age_in_month(11)));
+    assert(!feeding_preparation_applies(preparation, &data.settings, age_in_month(12)));
+    *preparation = feeding_preparation_for_save(70, FEED_BASIS_WHO);
+    assert(feeding_preparation_applies(preparation, &data.settings, age_in_month(0)));
+    assert(!feeding_preparation_applies(preparation, &data.settings, age_in_month(12)));
 }
 
 static void educational_guide(void)
@@ -242,6 +264,7 @@ static void educational_guide(void)
     feeding_data_t data;
     feeding_defaults(&data);
     feeding_settings_t *settings = &data.settings;
+    settings->pattern = FEED_PATTERN_UNKNOWN;
     assert(!data.record_silent);
     data.record_silent = 1;
     assert(feeding_validate(&data));
@@ -350,13 +373,18 @@ static void record_defaults(void)
 {
     feeding_data_t data;
     feeding_defaults(&data);
+    assert(data.settings.enabled && !data.settings.first_at && !data.birth_guide_done);
+    assert(data.settings.birth_defaults_set && data.settings.pattern == FEED_PATTERN_FORMULA);
+    assert(feeding_record_type(&data.settings) == FEED_TYPE_POWDER && feeding_uses_powder(&data.settings));
+    assert(!feeding_record_default_ml(&data.settings, (feeding_age_t){0}));
     uint32_t first_date = midnight(2024, 1, 1);
     uint16_t birth_day = first_date / MOVEMENT_DAY + 1;
-    feeding_apply_birth_defaults(&data.settings, 0);
-    assert(!data.settings.birth_defaults_set && data.settings.pattern == FEED_PATTERN_UNKNOWN);
-    feeding_apply_birth_defaults(&data.settings, birth_day);
-    assert(data.settings.birth_defaults_set && data.settings.pattern == FEED_PATTERN_FORMULA);
-    assert(data.settings.formula_type == FEED_TYPE_POWDER);
+    feeding_settings_t legacy = {0};
+    feeding_apply_birth_defaults(&legacy, 0);
+    assert(!legacy.birth_defaults_set && legacy.pattern == FEED_PATTERN_UNKNOWN);
+    feeding_apply_birth_defaults(&legacy, birth_day);
+    assert(legacy.birth_defaults_set && legacy.pattern == FEED_PATTERN_FORMULA);
+    assert(legacy.formula_type == FEED_TYPE_POWDER);
 
     feeding_birth_settings_t date_only = {.birth_day = birth_day};
     feeding_age_t date_only_age = feeding_birth_age(date_only, true, first_date);

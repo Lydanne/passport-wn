@@ -11,12 +11,14 @@ the device hotspot for clock sync or file transfer.
 1. At boot, open Wi-Fi settings on the phone and join the on-screen
    `Passport-WN-…` hotspot. It is available for about 60 seconds. The sign-in
    page sends the phone's local time. Open `http://192.168.4.1` if it does not appear automatically.
-2. The hotspot closes and the device returns home after sync. You can enable
-   auto-join on the phone. Hold Up from Home to reopen the hotspot, or press
-   Center while the clock needs confirmation to set it manually.
-3. Press Center on Home to log a feed. Hold Center to open the menu and press
-   Up from the first item to reach Settings. Set the birth time in Baby and
-   Records, or enable the alert in Reminders.
+2. The hotspot closes after sync. After the first clock setup, enter the birth
+   time, check the date including the year and time, and choose Confirm Save.
+   This sets the age, feeding references, and default volume. You can fill it
+   in later under Settings → Baby and Records. Hold Up on Home to reopen the
+   hotspot, or use Center to confirm the clock manually.
+3. New devices start with formula feeding, powdered formula, and reminders
+   enabled. Press Center on Home to log a feed and start the next countdown.
+   Hold Center to open the menu and press Up from the first item to reach Settings.
 
 ## Screen legend
 
@@ -66,17 +68,18 @@ flowchart TD
 
 ![An entry with defaults, separate volume totals, and the record dots in dark mode](feeding-assistant/record-status.png)
 
-- One press saves the usual feeding type and volume. The list and entry details
-  mark defaults. Fields without an applicable default stay blank. To confirm
-  the actual type or volume, select that field, check or adjust it, press Center
-  to confirm, and choose Save Changes. Editing the time preserves the existing
-  confirmation status. Details shows the last time an entry value was changed.
+- One press saves the usual feeding type and volume. Fields without an applicable
+  default stay blank. The log shows the time, type, and known volume on one line,
+  with a dot for the entry's status. Press Center to check or adjust the details,
+  then choose Confirm and Save to confirm all filled values together. Details
+  shows the last time an entry value was changed.
 - Press Down to open today's records. Press Up or Down to select an entry, or
-  hold either to switch to another recorded date or return to today. The yellow
-  dot marks an unedited entry, and a green dot marks an edited entry. The log
-  and trend show separate totals for confirmed and unconfirmed amounts. Feeds
-  without a volume still count toward the number of feeds. The device keeps
-  the last 1,024 saved entries.
+  hold either to switch to another recorded date or return to today. An outlined
+  dot marks an entry that needs review, and a solid dot marks a confirmed entry.
+  Yellow marks unedited entries and green marks manual edits. The log and trend
+  show separate totals for confirmed and unconfirmed amounts. Feeds without a
+  volume still count toward the number of feeds. The device keeps the last 1,024
+  saved entries.
 - The hourly chart counts feeds during each of the day's 24 hours. It highlights
   a peak only when one hour has the highest count. Paginated views show the
   current and total page numbers.
@@ -93,23 +96,26 @@ flowchart TD
 ## Saving settings
 
 Under Settings, choose Baby and Records, Reminders, or Device and Data.
-You can log after setting the clock and add the birth time when convenient.
+Each row shows its current value on the right. Open Birth Time to see and edit
+the full date and time. Once entered, the baby's age appears on Home.
 
 1. In Baby and Records → Birth Time, enter the year, month, day, hour, and
-   minute. Save Birth Time applies the change immediately. The first save
-   preselects powdered formula if neither feeding choice has been made.
+   minute. Choose Review Birth Time to check the full timestamp, then Confirm
+   Save to apply it immediately. The same group lets you adjust the usual
+   feeding method and formula type.
 2. Choose Age-Based or Fixed Volume. Age-Based shows the volume currently
    available to prefill and leaves the field blank when no single-feed amount
    applies. Enter your preferred volume when using Fixed Volume.
-3. Use Save and Apply for other changes in the group. When leaving a draft,
-   choose to save, continue editing, or discard it. Clock sync, record backup,
-   theme, and duplicate protection are under Device and Data.
+3. With changes pending, hold Center on the current settings page and choose
+   Save and Apply. You can also continue editing or discard the changes. Clock
+   sync, record backup, theme, and duplicate protection are under Device and Data.
 
 ## Reminders
 
-Enable feeding reminders in Settings → Reminders, then choose an interval and volume. When
-the log is empty, the same screen offers a first reminder. Once there is an entry, the latest
-feeding time plus the configured interval determines the next reminder. Volume
+Feeding reminders are enabled by default. The switch, interval, and volume are
+in Settings → Reminders. When the log is empty, the same screen offers a first
+reminder. Once there is an entry, the latest feeding time plus the configured
+interval determines the next reminder. Volume
 zero is silent. The timer runs while the screen is off. At the deadline, a
 four-note chime repeats with a short pause until you press Center. Follow the
 baby's hunger and fullness cues alongside reminders.
@@ -131,7 +137,8 @@ with sample records.
 Fixed intervals are the default. The age-based mode applies to full-term
 babies who receive only infant formula. The reminder for a feed uses the
 baby's age at that feeding time, so a later age transition keeps that
-reminder's deadline. Settings shows the interval for the next entry. Where
+reminder's deadline. The Next Entry row shows its interval. Highlight it to see
+the requirements or the reason an age-based interval is unavailable. Where
 an age-based interval does not apply, choose to pause new reminders or use
 a fallback interval that you set.
 [CDC formula feeding](https://www.cdc.gov/infant-toddler-nutrition/formula-feeding/how-much-and-how-often.html)
@@ -155,23 +162,25 @@ the applicable range. [Westmead Hospital’s bottle-feeding guide, page 2](https
 
 General sources were checked on 2026-12-07. The CDC supplies early formula timing. Westmead Hospital supplies the first-week single-feed examples. The American Academy of Pediatrics supplies the end-of-first-month example. The Chinese National Health Commission's assessment guide gives daily milk references at defined age checkpoints, with no interpolation. [CDC breastfeeding](https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/how-much-and-how-often.html) · [CDC formula feeding](https://www.cdc.gov/infant-toddler-nutrition/formula-feeding/how-much-and-how-often.html) · [AAP formula feeding](https://www.healthychildren.org/English/ages-stages/baby/formula-feeding/Pages/amount-and-schedule-of-formula-feedings.aspx) · [Chinese National Health Commission assessment guide](https://www.urumqi.gov.cn/wlmqs/c119302/202503/46a1252c2d0e49ab9eeffe6665107d43/files/3.%E5%9B%BD%E5%AE%B6%E5%8D%AB%E7%94%9F%E5%81%A5%E5%BA%B7%E5%A7%94%E5%8A%9E%E5%85%AC%E5%8E%85%E5%85%B3%E4%BA%8E%E5%8D%B0%E5%8F%91%E5%A9%B4%E5%B9%BC%E5%84%BF%E8%90%A5%E5%85%BB%E5%96%82%E5%85%BB%E8%AF%84%E4%BC%B0%E6%9C%8D%E5%8A%A1%E6%8C%87%E5%8D%97%EF%BC%88%E8%AF%95%E8%A1%8C%EF%BC%89%E7%9A%84%E9%80%9A%E7%9F%A5.pdf) · [CDC hunger and fullness cues](https://www.cdc.gov/infant-toddler-nutrition/mealtime/signs-your-child-is-hungry-or-full.html) · [Review of stomach-capacity models](https://pubmed.ncbi.nlm.nih.gov/18436972/)
 
-1. For powdered formula, open Settings → Baby and Records and choose Formula Preparation.
-   Enter the mixing water temperature, product identifier, applicable public
-   guidance, and age range. Check the temperature against the specific
-   product instructions and applicable public guidance.
-2. Choose Confirm Verification to return to Settings, then choose Save and Apply.
-   You can also save the details and return to verify them later.
-3. Open Feeding References and go to Formula Preparation. When the checked
-   details apply, the screen shows the water temperature, source, and date
-   checked. Verify the details again after switching products.
+1. For powdered formula, open Settings → Baby and Records → Formula Preparation.
+   Press Center on the mixing water temperature and adjust it with Up or Down.
+   Press Center to finish, then press it again on Save Temperature. You can save
+   before setting the birth time or the clock.
+2. Formula Guidance defaults to Save Temperature Only. After checking the product
+   instructions and applicable guidance, choose a WHO, Chinese consumer guidance,
+   or routine CDC preset and save. The device uses the baby's birth time to check
+   when the preset applies. Check the instructions again if you switch products.
+3. Reopen Settings to see or clear the saved temperature. The Formula Preparation
+   reference shows the temperature and guidance when they apply. Otherwise it
+   prompts for a check and leaves the saved value available in Settings.
 
-The firmware references were checked on 2026-12-07. The WHO household guidance
-and the Chinese food regulator's consumer guidance require their respective
-minimum temperatures. The routine CDC option applies from two months of age
-when routine guidance and safe water apply. Consult pediatric care for premature
+The presets cover powdered infant formula before 12 months of age. The WHO
+household guidance and the Chinese food regulator's consumer guidance require
+their respective minimum temperatures. The routine CDC option applies from two
+months of age when routine guidance and safe water apply. Consult pediatric care for premature
 or immunocompromised babies or when a specialized formula is needed. Use the
 product's water-to-powder ratio, cool the feed, and test its temperature before
-feeding. [WHO household guidance](https://www.who.int/publications/i/item/9789241595414) · [Chinese food regulator consumer guidance, p. 49](https://www.gov.cn/xinwen/2016-06/15/5082514/files/dccf1ad4dbb441b1b4dc7e0cd52e415c.pdf#page=57) · [CDC formula preparation and storage](https://www.cdc.gov/infant-toddler-nutrition/formula-feeding/preparation-and-storage.html)
+feeding. [WHO household guidance](https://www.who.int/publications/i/item/9789241595414) · [Chinese food regulator consumer guidance, p. 49](https://www.gov.cn/xinwen/2016-06/15/5082514/files/dccf1ad4dbb441b1b4dc7e0cd52e415c.pdf#page=57) · [CDC formula preparation and storage](https://www.cdc.gov/infant-toddler-nutrition/formula-feeding/preparation-and-storage.html) · [CDC choosing an infant formula](https://www.cdc.gov/infant-toddler-nutrition/formula-feeding/choosing-a-formula.html)
 
 ## Export, import, and upgrade
 
@@ -180,9 +189,10 @@ feeding. [WHO household guidance](https://www.who.int/publications/i/item/978924
 2. A `.wnbak` file contains feeding times, types, volumes, confirmation status,
    and last edit times. The birth time, reminder settings, theme, and formula preparation settings
    stay on the device.
-3. After upload, check the new and retained counts on the device. Open the
-   review list to check uncertain times and amounts. Choose confirmed entries
-   only or include the entries for review. An import beyond 1,024 entries is rejected.
+3. After upload, check the new and retained counts on the device. Open the review
+   list to check amounts and select an entry to see its timestamp with seconds
+   at the top. Choose Import Confirmed or Import All. An import beyond 1,024
+   entries is rejected.
 4. The hotspot closes on completion, manual exit, or after about two minutes.
 
 ```mermaid
@@ -202,6 +212,9 @@ flowchart LR
 Updating from v0.2.0 or v0.3.0 with an application image for the same partition
 layout keeps feeds and core settings. Old amounts are labeled unconfirmed,
 and saved edit times are retained. Former custom plan values remain inactive.
+
+An app-only update from v0.4.0 on the same partition layout also keeps record
+confirmation status and the saved mixing water temperature.
 
 ## Build and flash
 
@@ -231,9 +244,11 @@ flashing the corresponding build.
 
 | Action | Expected result |
 | --- | --- |
-| Boot and sync from the phone | Sync closes the hotspot and returns home. The date, battery level, and countdown are readable. |
+| Set the clock for the first time, then enter the birth time or choose to fill it in later | The birth-time guide appears. Saving or skipping opens Home. Later clock setups return to the previous screen. |
+| Save the first feed from the lit home screen on a new device | The entry uses powdered formula by default, and the next reminder countdown starts. |
 | Save a birth time and check Home across midnight and 24 hours after birth | Home keeps showing hours at midnight. At 24 hours it shows one completed day, and the reference and default volume change together. |
-| Set a usual volume, log a feed, then confirm the amount | Defaults contribute to the unconfirmed total. Editing only the time keeps the amount unconfirmed. Confirming the amount moves it to the confirmed total. |
+| Save only a temperature in Formula Preparation, restart, and reopen the page | Settings shows the saved temperature. The reference prompts for a check, and the feeding log remains available. |
+| Set a usual volume, log a feed, and choose Confirm and Save from its details | The outlined dot becomes solid, and the volume moves to the confirmed total. |
 | Press Center once while Home is lit | A single entry is saved. The selected sound setting applies. Press Down during the prompt to open that entry. |
 | With duplicate protection and record sounds enabled, press Center again within a minute of saving | The count stays the same and the device plays two short descending notes. The wait remains visible until the Log Feed action returns. |
 | Enable a reminder, let the screen turn off, and wait through several repeats | The four-note chime continues. The first press of Center stops it and leaves the count as it was. Release and press Center again to add a single feed. |
