@@ -34,8 +34,10 @@ esp_err_t feeding_store_open(feeding_data_t *data)
         return ESP_OK;
     }
     if (error == ESP_OK && size == sizeof(*data)) {
-        if (data->version == FEEDING_VERSION_WITHOUT_CONFIRMATION) {
-            // Version 5 kept both the record flags and the fallback byte at zero.
+        if (data->version >= FEEDING_VERSION_WITHOUT_CONFIRMATION &&
+            data->version <= FEEDING_VERSION_WITH_PREPARATION_PRESETS) {
+            // The guide flag occupies padding in earlier snapshots with the same layout.
+            data->birth_guide_done = data->clock_seed || data->birth.birth_day;
             data->version = FEEDING_VERSION;
         }
         if (feeding_validate(data)) {

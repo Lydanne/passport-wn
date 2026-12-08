@@ -12,10 +12,12 @@ feed. Saving the birth time updates the baby's age and feeding references.
 ## Quick start
 
 1. At boot, join the `Passport-WN-…` hotspot shown on the display to sync the clock.
-   When Home prompts for clock confirmation, Center opens manual setup.
-2. Press Center on the lit home screen to log a feed. Press Down while
-   the bottom-right shortcut shows Details to open that entry. Duplicate protection
-   starts enabled and shows when another feed can be logged.
+   Center opens manual setup. After the first clock setup, enter the baby's birth
+   time for age and feeding references, or choose to fill it in later.
+2. A new device starts with powdered formula and reminders enabled. Press Center
+   on the lit home screen to log a feed and start the next countdown. Press Down
+   while the shortcut shows Details to open that entry. Duplicate protection
+   starts enabled.
 3. At the deadline, a four-note chime repeats. Press Center once to stop it,
    release the button, and press again to log a feed. [See the reminder screens](docs/assets/feeding-assistant-guide.md#reminders)
 4. Press Down to view records and hold Up or Down to change the date. Press Up

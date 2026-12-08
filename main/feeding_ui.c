@@ -436,24 +436,42 @@ static void draw_home(const feeding_view_t *view)
 static void draw_list(const feeding_view_t *view)
 {
     title(view);
-    unsigned first = view->focus / FEED_UI_ROWS_ON_SCREEN * FEED_UI_ROWS_ON_SCREEN;
+    enum { row_height = 40, row_step = 45, text_left = 23, text_right = 219, value_gap = 8 };
+    const int line_height = lv_font_get_line_height(&feeding_font_16);
+    // A read-only list puts focus past the last item to leave every row unselected.
+    unsigned first = view->focus < view->row_count
+        ? view->focus / FEED_UI_ROWS_ON_SCREEN * FEED_UI_ROWS_ON_SCREEN : 0;
     for (unsigned row = 0; row < FEED_UI_ROWS_ON_SCREEN && first + row < view->row_count; ++row) {
         unsigned index = first + row;
         const feeding_ui_row_t *entry = &view->rows[index];
-        int y = (view->subtitle_detail ? 94 : 82) + 45 * row;
+        int y = (view->subtitle_detail ? 94 : 82) + row_step * row;
+        int text_y = y + (row_height - line_height) / 2;
+        int x = text_left;
         bool active = index == view->focus;
-        block(s_screen, 13, y, 214, 40, 10, active ? highlight : sheet);
+        block(s_screen, 13, y, 214, row_height, 10, active ? highlight : sheet);
         if (entry->status != FEED_ROW_NO_STATUS) {
             uint32_t color = entry->status == FEED_ROW_EDITED ? s_palette->edited_mark : s_palette->unedited_mark;
-            block(s_screen, 17, y + 10, 6, 6, 3, color);
+            lv_obj_t *dot = block(s_screen, 17, y + 16, 8, 8, 4, color);
+            if (entry->needs_review) {
+                lv_obj_set_style_bg_opa(dot, LV_OPA_TRANSP, 0);
+                lv_obj_set_style_border_color(dot, lv_color_hex(color), 0);
+                lv_obj_set_style_border_width(dot, 2, 0);
+            }
+            x += 6;
         } else if (active && view->editing) {
-            block(s_screen, 18, y + 8, 4, 24, 2, gold);
+            block(s_screen, 17, y + 10, 3, 20, 2, gold);
         }
-        small(27, y + 4, 184, ink, entry->name);
-        lv_obj_t *value = text_at(s_screen, 27, y + 20, 187, &feeding_font_16, active ? accent : muted,
-                                  LV_TEXT_ALIGN_RIGHT, entry->value);
-        lv_obj_set_height(value, lv_font_get_line_height(&feeding_font_16));
-        lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
+        int name_width = text_right - x;
+        if (entry->value[0]) {
+            lv_point_t name_size;
+            lv_text_get_size(&name_size, entry->name, &feeding_font_16, 0, 0, INT32_MAX, LV_TEXT_FLAG_NONE);
+            name_width = LV_MIN(name_size.x + 2, name_width - value_gap - 1);
+            int value_x = x + name_width + value_gap;
+            lv_obj_t *value = text_at(s_screen, value_x, text_y, text_right - value_x, &feeding_font_16,
+                                      active ? accent : muted, LV_TEXT_ALIGN_RIGHT, entry->value);
+            lv_obj_set_height(value, line_height);
+        }
+        lv_obj_set_height(small(x, text_y, name_width, ink, entry->name), line_height);
     }
     footer(view);
 }
@@ -649,24 +667,24 @@ static void draw_reference_notes(const feeding_view_t *view)
 static void draw_reference_preparation(const feeding_view_t *view)
 {
     const feeding_plan_t *preparation = view->preparation;
-    char value[56];
     block(s_screen, 13, 84, 214, 67, 12, highlight);
     small(25, 91, 186, accent, "冲调用水温度");
     if (!preparation) {
-        text_at(s_screen, 25, 114, 193, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, "待核对");
-        small(18, 178, 204, ink, "按产品说明和指南核对");
-        small(18, 202, 204, muted, "设置 · 奶粉冲调");
+        text_at(s_screen, 25, 114, 193, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT,
+                view->preparation_saved ? "待核对" : "未填写");
+        if (view->preparation_saved) {
+            small(18, 160, 204, accent, "温度已保存");
+        }
+        small(18, 185, 204, ink, "按产品说明和指南核对");
+        small(18, 209, 204, muted, "设置 · 奶粉冲调");
         return;
     }
+    char value[16];
     snprintf(value, sizeof(value), "%u °C", preparation->water_c);
     text_at(s_screen, 25, 114, 193, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, value);
     small(18, 157, 204, accent, feeding_ui_basis(preparation->basis));
     small(18, 180, 204, ink, "按说明配比，冷却后试温");
-    lv_obj_t *source = small(18, 207, 205, ink, preparation->reference);
-    lv_label_set_long_mode(source, LV_LABEL_LONG_WRAP);
-    movement_date_t checked = movement_date_decode(preparation->checked_on);
-    snprintf(value, sizeof(value), "核对日期 %04d-%02d-%02d", checked.year, checked.month, checked.day);
-    small(18, 253, 205, muted, value);
+    small(18, 204, 204, muted, "更换产品请重新核对");
 }
 
 static void draw_reference(const feeding_view_t *view)
@@ -677,27 +695,6 @@ static void draw_reference(const feeding_view_t *view)
     case FEED_REF_PREPARATION: draw_reference_preparation(view); break;
     case FEED_REF_NOTES: draw_reference_notes(view); break;
     default: break;
-    }
-    footer(view);
-}
-
-static void draw_source(const feeding_view_t *view)
-{
-    title(view);
-    block(s_screen, 13, 88, 214, 120, 12, sheet);
-    for (unsigned i = 0; i < FEEDING_SOURCE_CHARS; ++i) {
-        int x = 19 + 20 * (i % 10);
-        int y = 102 + 47 * (i / 10);
-        bool active = i == view->source_cursor;
-        char ch[] = {view->source_edit[i] == ' ' ? '_' : view->source_edit[i], '\0'};
-        if (active) {
-            block(s_screen, x - 1, y + 1, 20, 32, 4, gold);
-        }
-        center(x, y + 7, 18, &feeding_font_16, ink, ch);
-    }
-    if (!reminder_controls_active(view)) {
-        small(19, 225, 202, ink, "中键 下一位");
-        small(19, 248, 202, ink, "长按中键 确认编号");
     }
     footer(view);
 }
@@ -765,7 +762,6 @@ void feeding_ui_draw(const feeding_view_t *view)
         case FEED_UI_WEEK: draw_week(view); break;
         case FEED_UI_HOURS: draw_hours(view); break;
         case FEED_UI_REFERENCE: draw_reference(view); break;
-        case FEED_UI_SOURCE: draw_source(view); break;
         }
     }
     if (s_home_visible) {

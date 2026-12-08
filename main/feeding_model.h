@@ -3,8 +3,10 @@
 #include "movement_log.h"
 
 enum {
-    FEEDING_VERSION = 6,
+    FEEDING_VERSION = 8,
     FEEDING_VERSION_WITHOUT_CONFIRMATION = 5,
+    FEEDING_VERSION_WITH_CONFIRMATION = 6,
+    FEEDING_VERSION_WITH_PREPARATION_PRESETS = 7,
     FEEDING_CAPACITY = 1024,
     FEEDING_PLAN_SLOTS = 4,
     FEEDING_PREPARATION_SLOT = FEEDING_PLAN_SLOTS - 1,
@@ -91,8 +93,9 @@ typedef struct {
     uint8_t next_settled;
     uint8_t record_silent;
     uint8_t record_guard_disabled; // Zero keeps protection enabled for older snapshots.
-    uint8_t preparation_configured; // The product check uses the last slot of the existing snapshot.
+    uint8_t preparation_configured; // The mixing-water settings use the last plan slot.
     feeding_birth_settings_t birth;
+    uint8_t birth_guide_done;
     uint64_t next_id;
     feeding_record_t records[FEEDING_CAPACITY];
 } feeding_data_t;
@@ -146,6 +149,7 @@ feeding_type_t feeding_record_type(const feeding_settings_t *settings);
 bool feeding_uses_powder(const feeding_settings_t *settings);
 uint32_t feeding_birth_stamp(feeding_birth_settings_t birth);
 feeding_age_t feeding_birth_age(feeding_birth_settings_t birth, bool clock_valid, uint32_t now);
+feeding_plan_t feeding_preparation_for_save(uint8_t water_c, uint8_t basis);
 bool feeding_preparation_applies(const feeding_plan_t *preparation,
                                 const feeding_settings_t *settings, feeding_age_t age);
 feeding_guide_t feeding_guide(const feeding_settings_t *settings, feeding_age_t age);
