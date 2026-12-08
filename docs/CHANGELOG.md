@@ -12,6 +12,12 @@
 
 ## Unreleased
 
+## v0.5.0-passport-wn - 2026-12-08
+
+- New devices start with powdered formula and feeding reminders enabled. The first clock setup introduces birth time, and saving it requires reviewing the full date and time.
+- Menu and settings rows use a single line. Hold Center on the current settings page to save changes. Formula preparation settings focus on the water temperature and relevant guidance.
+- Confirm all filled values together in a feed's details. An outlined dot marks entries that need review, and a solid dot marks confirmed entries. The color still indicates whether the entry was manually edited.
+
 ## v0.4.0-passport-wn - 2026-12-07
 
 - Home highlights the countdown when reminders are on and the last feed when they are off. Settings groups baby and record options, reminders, and device and data tools. Saving the birth time updates the displayed age immediately.
