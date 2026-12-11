@@ -3,118 +3,703 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>喂奶助手</title>
+  <title>喂奶助手 · 数据管理</title>
   <style>
-    body {
-      margin: 2rem auto;
-      padding: 0 1rem;
-      max-width: 28rem;
-      font: 1rem system-ui;
-      background: #fffbef; color-scheme: light dark;
-      color: #382334;
-    }
-    section { padding: 1rem; margin: 1rem 0; border-radius: 1rem; background: #fffdfa; }
-    h2 { font-size: 1.125rem; margin: 0 0 .75rem; }
-    a, button {
-      display: inline-block;
-      padding: .65rem .9rem;
-      border: 0;
-      border-radius: .5rem;
-      background: #ffdf59;
-      color: #382334;
-      font: inherit;
+    :root {
+      color-scheme: light dark;
+      --paper: #fff9ef; --card: #fffdf9; --line: #e8dacc;
+      --ink: #382433; --muted: #685464; --accent: #f5d46d; --danger: #952f47;
     }
     @media (prefers-color-scheme: dark) {
-      body { background: #1b1714; color: #fff3d0; }
-      section { background: #272019; }
+      :root {
+        --paper: #201922; --card: #2d2430; --line: #534455;
+        --ink: #fff3e4; --muted: #d9c4d4; --accent: #efd074; --danger: #ffa5b9;
+      }
     }
-    button:disabled { opacity: .65; }
-    input { display: block; margin: .8rem 0; max-width: 100%; }
-    #result { min-height: 2.5em; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      max-width: 38rem;
+      margin: 0 auto;
+      padding: 1.25rem 1rem 2rem;
+      background: var(--paper);
+      color: var(--ink);
+      font: 1rem/1.5 system-ui, sans-serif;
+    }
+    h1 { margin: 0 0 .75rem; font-size: 1.65rem; }
+    h2 { margin: 0 0 .7rem; font-size: 1.13rem; }
+    p { margin: .5rem 0; }
+    section {
+      padding: 1rem;
+      margin: .9rem 0;
+      border: 1px solid var(--line);
+      border-radius: .8rem;
+      background: var(--card);
+    }
+    button, input, select {
+      min-height: 2.75rem;
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      padding: .45rem .75rem;
+      border: 1px solid var(--line);
+      border-radius: .5rem;
+      background: var(--card);
+      cursor: pointer;
+    }
+    button.primary, button[aria-pressed="true"] {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #382433;
+      font-weight: 650;
+    }
+    button:disabled { cursor: default; opacity: .52; }
+    button.danger { color: var(--danger); }
+    :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+    input:not([type="checkbox"]), select {
+      display: block;
+      width: 100%;
+      min-width: 0;
+      margin: .22rem 0 0;
+      padding: .45rem;
+      border: 1px solid var(--line);
+      border-radius: .45rem;
+      background: var(--card);
+    }
+    input[type="checkbox"] { min-height: auto; width: 1.1rem; height: 1.1rem; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+    .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+    #edit-fields { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 4rem; }
+    @media (max-width: 26rem) {
+      #edit-fields { grid-template-columns: minmax(0, 1fr) 4rem; }
+      #edit-fields label:first-child { grid-column: 1 / -1; }
+    }
+    .status, small { color: var(--muted); }
+    .status:empty { display: none; }
+    ol, ul { margin: .6rem 0; padding: 0; list-style: none; }
+    li { padding: .65rem 0; border-top: 1px solid var(--line); }
+    time { font-variant-numeric: tabular-nums; }
+    .record-summary { margin: .13rem 0 .35rem; }
+    .pager { justify-content: space-between; padding-top: .35rem; }
+    .actions { margin-top: .65rem; }
+    .check-option { display: block; margin: .5rem 0; }
+    .form-fields { margin-top: .55rem; }
+    #record-form, #import-preview { padding: .7rem; margin-top: .65rem; border: 1px solid var(--line); border-radius: .5rem; }
+    #review { margin: .55rem 0; }
+    a { color: inherit; text-underline-offset: .18em; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: .55rem; border: 1px solid var(--line); border-radius: .45rem; }
+    #api details { margin-top: .75rem; }
   </style>
 </head>
 <body>
   <h1>喂奶助手</h1>
-  <p id="clock" role="status">正在连接设备…</p>
-  <p id="backup-hint" hidden>要备份记录，请在设备首页长按中键，选择「导出与导入」。</p>
-  <div id="backup-tools" hidden>
-    <section>
-      <h2>导出喂奶记录</h2>
-      <p>文件包含喂奶时间、方式和奶量。出生日期、提醒设置和喂养方案保存在设备上。</p>
-      <a href="/backup" download>下载记录备份</a>
-    </section>
-    <section>
-      <h2>导入喂奶记录</h2>
-      <label for="file">选择 .wnbak 备份文件</label>
-      <input id="file" type="file" accept=".wnbak,application/octet-stream">
-      <button id="upload" type="button">发送到设备</button>
-      <p id="result" role="status"></p>
-    </section>
-  </div>
-  <script>
-    const clock = document.querySelector('#clock');
-    const backupTools = document.querySelector('#backup-tools');
-    const backupHint = document.querySelector('#backup-hint');
-    const file = document.querySelector('#file');
-    const button = document.querySelector('#upload');
-    const result = document.querySelector('#result');
+  <p id="clock" class="status" role="status">正在连接设备…</p>
+  <button id="retry-clock" type="button" hidden>重新连接</button>
+  <p id="clock-hint" hidden>管理记录请在设备首页长按中键，选择「数据管理」。</p>
 
-    async function openSession() {
-      let session;
+  <main id="management" hidden>
+    <nav class="controls" aria-label="数据管理">
+      <button id="records-tab" type="button" aria-pressed="true" aria-controls="records">记录明细</button>
+      <button id="backup-tab" type="button" aria-pressed="false" aria-controls="backup">备份与迁移</button>
+      <button id="api-tab" type="button" aria-pressed="false" aria-controls="api">数据接口</button>
+    </nav>
+    <section id="records" aria-label="记录明细">
+      <div class="fields">
+        <label>日期
+          <input id="filter-date" type="date" min="2020-01-01" max="2099-12-31">
+        </label>
+        <label>喂养方式
+          <select id="filter-type">
+            <option value="">全部方式</option>
+            <option value="0">未填写</option>
+            <option value="1">母乳亲喂</option>
+            <option value="2">瓶喂母乳</option>
+            <option value="3">配方奶粉</option>
+            <option value="4">即饮配方奶</option>
+            <option value="5">混合喂养</option>
+          </select>
+        </label>
+      </div>
+      <div class="controls actions">
+        <button id="add-record" class="primary" type="button" disabled>新增记录</button>
+        <button id="refresh" type="button">刷新</button>
+        <button id="clear-filter" type="button">清除筛选</button>
+      </div>
+      <div id="record-form-anchor">
+        <form id="record-form" hidden>
+          <label id="current-time-option" class="check-option"><input id="use-current-time" type="checkbox"> 使用设备当前时间</label>
+          <div id="edit-fields" class="fields">
+            <label>记录日期<input id="edit-date" type="date" min="2020-01-01" max="2099-12-31"></label>
+            <label>时分<input id="edit-time" type="time"></label>
+            <label>秒<input id="edit-second" type="number" min="0" max="59" step="1" inputmode="numeric"></label>
+          </div>
+          <div id="feeding-fields" class="fields form-fields">
+            <label>喂养方式<select id="edit-type"></select></label>
+            <label>奶量（mL）<input id="edit-ml" type="number" min="1" max="999" step="1" inputmode="numeric" placeholder="可留空"></label>
+          </div>
+          <label id="confirm-values-option" class="check-option"><input id="confirm-values" type="checkbox"> 确认已填写的方式和奶量</label>
+          <p id="delete-question" hidden></p>
+          <p id="record-error" class="status" role="status"></p>
+          <div class="controls actions">
+            <button id="apply-record" type="submit">保存记录</button>
+            <button id="close-record" type="button">取消</button>
+          </div>
+        </form>
+      </div>
+      <p id="records-status" class="status" role="status"></p>
+      <ol id="record-list"></ol>
+      <div id="record-pages" class="controls pager" hidden>
+        <button id="previous" type="button">上一页</button>
+        <span id="page-label"></span>
+        <button id="next" type="button">下一页</button>
+      </div>
+    </section>
+
+    <div id="backup" hidden>
+      <section>
+        <h2>下载备份</h2>
+        <p>备份包含喂奶时间、方式、奶量、确认状态和最后修改时间。出生时间与设备设置留在本机。</p>
+        <button id="download" type="button">下载 .wnbak</button>
+        <p id="download-status" role="status" class="status"></p>
+      </section>
+      <section>
+        <h2>导入备份</h2>
+        <label for="file">选择喂奶助手的 .wnbak 文件</label>
+        <input id="file" type="file" accept=".wnbak,application/octet-stream">
+        <div class="controls actions">
+          <button id="check" type="button">检查备份</button>
+        </div>
+        <div id="import-preview" hidden>
+          <p id="import-counts"></p>
+          <p id="confirmed-counts"></p>
+          <details id="review" hidden>
+            <summary>同秒待核对记录</summary>
+            <ul id="review-list"></ul>
+            <div id="review-pages" class="controls pager">
+              <button id="review-prev" type="button">上一页</button>
+              <span id="review-page"></span>
+              <button id="review-next" type="button">下一页</button>
+            </div>
+          </details>
+          <label id="include-review" hidden><input id="include-uncertain" type="checkbox"> 同时导入待核对记录</label>
+          <p id="import-capacity" class="status" role="status"></p>
+          <div class="controls actions">
+            <button id="confirm-import" class="primary" type="button">确认导入</button>
+            <button id="cancel-import" type="button">取消导入</button>
+          </div>
+        </div>
+        <p id="import-status" class="status" role="status"></p>
+      </section>
+    </div>
+
+    <section id="api" aria-label="数据接口" hidden>
+      <h2>获取记录 JSON</h2>
+      <p>调用端需连接设备热点。接口随数据管理页面开启，使用设备本地时间。</p>
+      <p><a id="api-json" href="/api/records" target="_blank" rel="noopener">打开当前筛选的 JSON</a></p>
+      <pre><code>curl 'http://192.168.4.1/api/records?page=0'</code></pre>
+      <p><code>page</code> 从 0 开始，每页 8 笔。可加 <code>date=YYYY-MM-DD</code> 和 <code>type=3</code> 筛选。</p>
+      <details>
+        <summary>响应字段与类型编号</summary>
+        <p><code>total</code> 是符合条件的总笔数，<code>records</code> 是当前页数据。逐页增大 <code>page</code>，直到 <code>(page + 1) × pageSize</code> 达到总笔数。每笔的 <code>id</code> 是字符串，<code>time</code> 精确到秒，<code>ml</code> 为奶量，空值为 <code>null</code>。<code>ordinal</code> 是当天同类记录的序号。</p>
+        <p><code>typeConfirmed</code> 和 <code>amountConfirmed</code> 是方式和奶量确认状态，<code>defaults</code> 表示记录曾带入默认值，<code>editedAt</code> 是最后修改时间。<code>deviceTime</code> 为设备本地时间，待校时时为 <code>null</code>。</p>
+        <p><code>type</code> 编号依次为 0 未填写、1 母乳亲喂、2 瓶喂母乳、3 配方奶粉、4 即饮配方奶、5 混合喂养。</p>
+      </details>
+      <details>
+        <summary>新增、修改与删除</summary>
+        <p>写操作发送 JSON 并带上 <code>X-Passport-Transfer: 1</code>。将示例的 <code>revision</code> 和 <code>id</code> 换成查询结果里的值。保存成功会返回记录 ID 和新版本号，收到 409 时请检查提示并重新查询。</p>
+        <p>新增用 POST。省略 <code>time</code> 时使用设备当前时间。</p>
+        <pre><code>curl -X POST 'http://192.168.4.1/api/records' \
+  -H 'X-Passport-Transfer: 1' \
+  -H 'Content-Type: application/json' \
+  -d '{"revision":123,"type":3,"ml":120}'</code></pre>
+        <p>修改用 PATCH，只传要改的项目。<code>time</code> 格式为 <code>YYYY-MM-DDTHH:mm:ss</code>，奶量单位为 mL。提交的非空方式或奶量会确认，传 <code>"ml":null</code> 可清空奶量。</p>
+        <pre><code>curl -X PATCH 'http://192.168.4.1/api/records' \
+  -H 'X-Passport-Transfer: 1' \
+  -H 'Content-Type: application/json' \
+  -d '{"revision":123,"id":"456","ml":110}'</code></pre>
+        <p>删除用 DELETE，按 ID 删除单笔。</p>
+        <pre><code>curl -X DELETE 'http://192.168.4.1/api/records' \
+  -H 'X-Passport-Transfer: 1' \
+  -H 'Content-Type: application/json' \
+  -d '{"revision":123,"id":"456"}'</code></pre>
+      </details>
+    </section>
+  </main>
+
+  <script>
+    const el = id => document.getElementById(id);
+    const epoch = Date.UTC(2020, 0, 1);
+    const types = Array.from(el('filter-type').options).slice(1).map(option => option.text);
+    const dateFilter = el('filter-date'), typeFilter = el('filter-type');
+    const list = el('record-list'), recordsStatus = el('records-status');
+    const recordForm = el('record-form'), editFields = el('edit-fields'), feedFields = el('feeding-fields');
+    const addRecord = el('add-record'), applyRecord = el('apply-record'), recordError = el('record-error');
+    const useCurrentTime = el('use-current-time'), confirmValues = el('confirm-values');
+    const editType = el('edit-type'), editMl = el('edit-ml');
+    const clock = el('clock'), retryClock = el('retry-clock');
+    const file = el('file'), importStatus = el('import-status'), includeUncertain = el('include-uncertain');
+    let page = 0, listLoad = 0, activeRecord, recordSaving = false, snapshot;
+    let appliedFilters;
+    let preview, importBusy = false;
+    let connectedForManagement = false;
+
+    const displayTime = time => (typeof time === 'string' ? time : new Date(epoch + time * 1000).toISOString())
+      .slice(0, 19).replace('T', ' ');
+    const post = body => ({method: 'POST', headers: {'X-Passport-Transfer': '1'}, body});
+    const recordAction = (method, body) => ({
+      method, headers: {'X-Passport-Transfer': '1', 'Content-Type': 'application/json'}, body: JSON.stringify(body),
+    });
+    editType.replaceChildren(...types.map((name, type) => new Option(name, type)));
+
+    async function request(path, options) {
+      let response;
       try {
-        const response = await fetch('/session');
-        if (!response.ok) {
-          clock.textContent = await response.text();
-          return;
-        }
-        session = await response.json();
-        if (session.clock) {
-          clock.textContent = '正在同步本机时间…';
-          const now = new Date();
-          const localMillis = now.getTime() - now.getTimezoneOffset() * 60000 - Date.UTC(2020, 0, 1);
-          const sync = await fetch('/clock', {
-            method: 'POST',
-            body: String(localMillis),
-            headers: { 'X-Passport-Transfer': '1' },
-          });
-          clock.textContent = await sync.text();
-        } else {
-          clock.hidden = true;
-        }
+        response = await fetch(path, {...options, cache: 'no-store'});
       } catch {
-        clock.textContent = '连接中断，请查看设备屏幕，或重新打开网页';
+        throw new Error('连接中断，请确认手机仍连接设备热点');
       }
-      if (session) {
-        backupTools.hidden = !session.backup;
-        backupHint.hidden = session.backup;
+      if (!response.ok) {
+        const error = new Error(await response.text() || '设备请求失败');
+        error.status = response.status;
+        throw error;
+      }
+      return response;
+    }
+
+    function readFilters() {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem('feeding-filters'));
+        if (!saved) return;
+        dateFilter.value = saved.date;
+        typeFilter.value = saved.type;
+        if (Number.isInteger(saved.page) && saved.page >= 0) page = saved.page;
+      } catch {
+        // Some captive browsers disable session storage.
       }
     }
 
-    button.onclick = async () => {
-      if (!file.files.length) {
-        result.textContent = '请先选择备份文件';
+    function saveFilters() {
+      appliedFilters = {date: dateFilter.value, type: typeFilter.value, page};
+      try {
+        sessionStorage.setItem('feeding-filters', JSON.stringify(appliedFilters));
+      } catch {
+        // The current page keeps its filter values in the controls.
+      }
+    }
+
+    function describe(type, ml, typeConfirmed, amountConfirmed) {
+      const method = types[type] + (type && !typeConfirmed ? '（方式待确认）' : '');
+      const amount = ml ? ml + ' mL' + (amountConfirmed ? '（已确认）' : '（待确认）') : '奶量未填写';
+      return method + ' · ' + amount;
+    }
+
+    function button(text, onClick, danger = false) {
+      const control = document.createElement('button');
+      control.type = 'button';
+      control.textContent = text;
+      control.classList.toggle('danger', danger);
+      control.onclick = () => onClick(control);
+      return control;
+    }
+
+    function draftKey(record) {
+      const {revision, id, ...fields} = recordPayload(record);
+      return JSON.stringify(fields);
+    }
+
+    function draftChanged() {
+      return activeRecord && activeRecord.method !== 'DELETE' && draftKey(activeRecord) !== activeRecord.initial;
+    }
+
+    function warnBeforeLeaving(event) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+
+    function trackDraft() {
+      if (draftChanged()) window.addEventListener('beforeunload', warnBeforeLeaving);
+      else window.removeEventListener('beforeunload', warnBeforeLeaving);
+    }
+
+    function canLeaveRecord() {
+      return !recordSaving && (!draftChanged() || window.confirm('记录有未保存的改动，确定放弃吗？'));
+    }
+
+    function closeRecord(restoreFocus = false) {
+      const trigger = activeRecord?.trigger;
+      recordForm.hidden = true;
+      activeRecord = undefined;
+      el('record-form-anchor').append(recordForm);
+      trackDraft();
+      if (restoreFocus) {
+        if (trigger?.isConnected && !trigger.disabled) {
+          trigger.focus();
+        } else {
+          recordsStatus.textContent = '请刷新记录';
+          el('refresh').focus();
+        }
+      }
+    }
+
+    function updateTimeFields() {
+      const show = activeRecord?.method === 'PATCH' || (activeRecord?.method === 'POST' && !useCurrentTime.checked);
+      editFields.hidden = !show;
+      for (const input of editFields.querySelectorAll('input')) input.required = show;
+    }
+
+    function openRecord(parent, record, method, trigger) {
+      if (!canLeaveRecord()) return;
+      activeRecord = {...record, method, trigger};
+      const deleting = method === 'DELETE';
+      const time = record.time ?? '';
+      el('edit-date').value = time.slice(0, 10);
+      el('edit-time').value = time.slice(11, 16);
+      el('edit-second').value = time.slice(17, 19);
+      editType.value = record.type ?? 0;
+      editMl.value = record.ml ?? '';
+      useCurrentTime.checked = method === 'POST';
+      el('current-time-option').hidden = method !== 'POST';
+      updateTimeFields();
+      feedFields.hidden = deleting;
+      confirmValues.checked = false;
+      el('confirm-values-option').hidden = method !== 'PATCH' ||
+        !((record.type && !record.typeConfirmed) || (record.ml && !record.amountConfirmed));
+      el('delete-question').hidden = !deleting;
+      el('delete-question').textContent = deleting ? '确认删除 ' + displayTime(time) + ' 的这笔喂奶记录？' : '';
+      applyRecord.textContent = deleting ? '确认删除' : '保存记录';
+      applyRecord.className = deleting ? 'danger' : 'primary';
+      recordError.textContent = '';
+      parent.append(recordForm);
+      recordForm.hidden = false;
+      activeRecord.initial = draftKey(activeRecord);
+      trackDraft();
+      (deleting ? el('close-record') : editType).focus();
+    }
+
+    function recordRow(record, revision) {
+      const {type, ml, ordinal, typeConfirmed, amountConfirmed} = record;
+      const values = {...record, revision};
+      const row = document.createElement('li');
+      const time = document.createElement('time');
+      time.dateTime = record.time;
+      time.textContent = displayTime(record.time);
+      const summary = document.createElement('p');
+      summary.className = 'record-summary';
+      summary.textContent = '第 ' + ordinal + ' 笔' + ' · ' + describe(type, ml, typeConfirmed, amountConfirmed);
+      const actions = document.createElement('div');
+      actions.className = 'controls';
+      actions.append(button('编辑', trigger => openRecord(row, values, 'PATCH', trigger)),
+        button('删除', trigger => openRecord(row, values, 'DELETE', trigger), true));
+      row.append(time, summary, actions);
+      return row;
+    }
+
+    function recordsUrl() {
+      const query = new URLSearchParams({page});
+      if (dateFilter.value) query.set('date', dateFilter.value);
+      if (typeFilter.value !== '') query.set('type', typeFilter.value);
+      return '/api/records?' + query;
+    }
+
+    function clearRecordList() {
+      snapshot = undefined;
+      addRecord.disabled = true;
+      list.replaceChildren();
+      el('record-pages').hidden = true;
+    }
+
+    function invalidateRecords(message) {
+      ++listLoad;
+      el('record-form-anchor').append(recordForm);
+      clearRecordList();
+      recordsStatus.textContent = message;
+    }
+
+    async function loadRecords(message = '') {
+      const load = ++listLoad;
+      closeRecord();
+      clearRecordList();
+      recordsStatus.textContent = '正在读取记录…';
+      saveFilters();
+      if (!dateFilter.checkValidity()) {
+        recordsStatus.textContent = '请选择 2020 至 2099 年内的日期';
         return;
       }
-      button.disabled = true;
-      result.textContent = '正在发送…';
       try {
-        const response = await fetch('/restore', {
-          method: 'POST',
-          body: file.files[0],
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'X-Passport-Transfer': '1',
-          },
-        });
-        result.textContent = await response.text();
-        button.disabled = response.ok;
-      } catch {
-        result.textContent = '连接中断，请查看设备是否收到备份';
-        button.disabled = false;
+        const response = await request(recordsUrl());
+        const result = await response.json();
+        if (load !== listLoad) return;
+        page = result.page;
+        snapshot = {revision: result.revision, time: result.deviceTime};
+        addRecord.disabled = recordSaving;
+        saveFilters();
+        list.replaceChildren(...result.records.map(record => recordRow(record, result.revision)));
+        recordsStatus.textContent = [message, result.total ? '共 ' + result.total + ' 笔' : '没有符合条件的记录']
+          .filter(Boolean).join(' · ');
+        const pages = Math.ceil(result.total / result.pageSize);
+        el('previous').disabled = page === 0;
+        el('next').disabled = page + 1 >= pages;
+        el('page-label').textContent = (page + 1) + ' / ' + pages;
+        el('record-pages').hidden = pages <= 1;
+      } catch (error) {
+        if (load === listLoad) recordsStatus.textContent = [message, error.message].filter(Boolean).join(' · ');
+      }
+    }
+
+    function changeFilter() {
+      if (!canLeaveRecord()) {
+        dateFilter.value = appliedFilters.date;
+        typeFilter.value = appliedFilters.type;
+        return;
+      }
+      page = 0;
+      loadRecords();
+    }
+
+    function changePage(delta) {
+      if (!canLeaveRecord()) return;
+      page += delta;
+      loadRecords();
+    }
+
+    function recordPayload(record) {
+      const {method, id, revision} = record;
+      const body = {revision};
+      if (id) body.id = id;
+      if (method === 'DELETE') return body;
+      const creating = method === 'POST';
+      if (!creating || !useCurrentTime.checked) {
+        const second = el('edit-second').value.padStart(2, '0');
+        const time = el('edit-date').value + 'T' + el('edit-time').value.slice(0, 5) + ':' + second;
+        if (creating || time !== record.time) body.time = time;
+      }
+      const type = Number(editType.value);
+      const ml = editMl.value === '' ? null : Number(editMl.value);
+      if (creating || type !== record.type || (confirmValues.checked && type && !record.typeConfirmed)) body.type = type;
+      if (creating || ml !== record.ml || (confirmValues.checked && ml && !record.amountConfirmed)) body.ml = ml;
+      return body;
+    }
+
+    recordForm.onsubmit = async event => {
+      event.preventDefault();
+      if (recordSaving || !activeRecord) return;
+      const {method} = activeRecord;
+      const body = recordPayload(activeRecord);
+      if (method === 'PATCH' && !('time' in body || 'type' in body || 'ml' in body)) {
+        recordError.textContent = '暂无修改';
+        return;
+      }
+      recordSaving = applyRecord.disabled = addRecord.disabled = el('close-record').disabled = true;
+      recordError.textContent = '正在保存…';
+      let reload;
+      try {
+        await request('/api/records', recordAction(method, body));
+        if (method === 'POST') page = 0;
+        reload = {POST: '已新增记录', PATCH: '已更新记录', DELETE: '已删除记录'}[method];
+      } catch (error) {
+        if (!error.status || error.status === 409) {
+          invalidateRecords('请刷新记录，当前表单已保留');
+        }
+        recordError.textContent = error.message;
+      } finally {
+        recordSaving = applyRecord.disabled = el('close-record').disabled = false;
+        if (reload) await loadRecords(reload);
+        else addRecord.disabled = !snapshot;
       }
     };
 
-    openSession();
+    function renderPreview(nextPreview) {
+      const changed = preview?.ticket !== nextPreview?.ticket;
+      preview = nextPreview;
+      const ready = preview?.state === 'ready';
+      el('import-preview').hidden = !ready;
+      if (ready) {
+        el('import-counts').textContent = '可新增 ' + preview.additions + ' 笔，保留本机 ' + preview.retained +
+          ' 笔（其中有差异 ' + preview.changed + ' 笔），同秒待核对 ' + preview.uncertain + ' 笔。';
+        el('review').hidden = el('include-review').hidden = !preview.uncertain;
+        if (changed) {
+          el('review').open = false;
+          includeUncertain.checked = false;
+        }
+        el('review-list').replaceChildren(...preview.review.map(([stamp, type, ml, flags]) => {
+          const row = document.createElement('li');
+          row.textContent = displayTime(stamp) + ' · ' + describe(type, ml, flags & 2, flags & 4);
+          return row;
+        }));
+        const pages = Math.ceil(preview.uncertain / preview.pageSize);
+        el('review-pages').hidden = pages <= 1;
+        el('review-page').textContent = (preview.page + 1) + ' / ' + pages;
+        el('review-prev').disabled = preview.page === 0;
+        el('review-next').disabled = preview.page + 1 >= pages;
+      }
+      const messages = {
+        unchanged: '没有要新增的记录，已保留本机 ' + (preview?.retained ?? 0) + ' 笔',
+        saved: '已导入 ' + (preview?.added ?? 0) + ' 笔',
+        cancelled: '已取消导入',
+      };
+      importStatus.textContent = messages[preview?.state] || '';
+      updateImportControls();
+    }
+
+    function updateImportControls() {
+      const ready = preview?.state === 'ready';
+      file.disabled = importBusy || ready;
+      el('check').disabled = importBusy || ready || !file.files.length;
+      const include = includeUncertain.checked;
+      const adds = ready ? preview.additions - (include ? 0 : preview.uncertain) : 0;
+      const insufficient = ready && adds > preview.freeSlots;
+      el('confirm-import').disabled = importBusy || !adds || insufficient;
+      el('confirm-import').textContent = adds ? '确认导入 ' + adds + ' 笔' : '确认导入';
+      el('cancel-import').disabled = importBusy;
+      includeUncertain.disabled = importBusy;
+      if (ready) {
+        const types = preview.typeConfirmed - (include ? 0 : preview.reviewTypeConfirmed);
+        const amounts = preview.amountConfirmed - (include ? 0 : preview.reviewAmountConfirmed);
+        el('confirmed-counts').textContent = '本次选择 ' + adds + ' 笔，方式已确认 ' + types +
+          ' 笔，奶量已确认 ' + amounts + ' 笔。';
+        el('import-capacity').textContent = (insufficient ? '记录空间不足。' : '') + '剩余 ' + preview.freeSlots + ' 个位置。';
+      }
+    }
+
+    function refreshImportedRecords() {
+      if (activeRecord) invalidateRecords('导入已更新记录，请刷新列表。当前表单已保留');
+      else if (!el('records').hidden) loadRecords();
+    }
+
+    async function restoreRequest(path, options, pendingText) {
+      if (importBusy) return;
+      importBusy = true;
+      updateImportControls();
+      importStatus.textContent = pendingText;
+      try {
+        const response = await request(path, options);
+        const state = await response.json();
+        if (options && state.state !== 'ready') file.value = '';
+        renderPreview(state);
+        if (state.state === 'saved') refreshImportedRecords();
+      } catch (error) {
+        renderPreview(undefined);
+        if (options && (!error.status || path === '/restore/action')) {
+          // Recover the staged preview or saved result after an interrupted response.
+          try {
+            const recovery = await request('/restore');
+            const state = await recovery.json();
+            renderPreview(state);
+            if (state.state === 'saved') refreshImportedRecords();
+          } catch {
+            // A reconnect or page refresh reads the current state again.
+          }
+        }
+        importStatus.textContent = [error.message, importStatus.textContent].filter(Boolean).join(' · ');
+      } finally {
+        importBusy = false;
+        updateImportControls();
+      }
+    }
+
+    function switchPanel(panel) {
+      if (!el(panel).hidden || !canLeaveRecord()) return;
+      for (const name of ['records', 'backup', 'api']) {
+        el(name).hidden = name !== panel;
+        el(name + '-tab').setAttribute('aria-pressed', String(name === panel));
+      }
+      closeRecord();
+      if (panel === 'records') loadRecords();
+      if (panel === 'backup') restoreRequest('/restore', undefined, '正在读取导入状态…');
+      if (panel === 'api') el('api-json').href = recordsUrl();
+    }
+
+    async function connect() {
+      retryClock.hidden = true;
+      clock.textContent = '正在连接设备…';
+      let session;
+      try {
+        const response = await request('/session');
+        session = await response.json();
+        if (session.clock) {
+          clock.textContent = '正在同步手机时间…';
+          const now = new Date();
+          const localMillis = now.getTime() - now.getTimezoneOffset() * 60000 - epoch;
+          const sync = await request('/clock', post(String(localMillis)));
+          clock.textContent = await sync.text();
+        } else {
+          clock.textContent = '';
+        }
+      } catch (error) {
+        clock.textContent = error.message;
+        retryClock.hidden = false;
+      }
+      if (session) {
+        el('management').hidden = !session.backup;
+        el('clock-hint').hidden = session.backup;
+        if (session.backup && !connectedForManagement) {
+          connectedForManagement = true;
+          loadRecords();
+        }
+      }
+    }
+
+    el('download').onclick = async () => {
+      el('download').disabled = true;
+      const status = el('download-status');
+      status.textContent = '正在生成备份…';
+      try {
+        const response = await request('/backup');
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'passport-wn.wnbak';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        status.textContent = '备份已生成，请查看浏览器下载';
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        el('download').disabled = false;
+      }
+    };
+
+    dateFilter.onchange = typeFilter.onchange = changeFilter;
+    el('clear-filter').onclick = () => {
+      dateFilter.value = typeFilter.value = '';
+      changeFilter();
+    };
+    el('refresh').onclick = () => { if (canLeaveRecord()) loadRecords(); };
+    el('previous').onclick = () => changePage(-1);
+    el('next').onclick = () => changePage(1);
+    el('close-record').onclick = () => { if (canLeaveRecord()) closeRecord(true); };
+    recordForm.oninput = recordForm.onchange = trackDraft;
+    useCurrentTime.onchange = updateTimeFields;
+    addRecord.onclick = () => {
+      if (snapshot) openRecord(el('record-form-anchor'), snapshot, 'POST', addRecord);
+    };
+    el('records-tab').onclick = () => switchPanel('records');
+    el('backup-tab').onclick = () => switchPanel('backup');
+    el('api-tab').onclick = () => switchPanel('api');
+    includeUncertain.onchange = updateImportControls;
+    file.onchange = () => {
+      importStatus.textContent = '';
+      updateImportControls();
+    };
+    el('check').onclick = () => {
+      if (file.files.length) restoreRequest('/restore', post(file.files[0]), '正在检查备份…');
+    };
+    el('confirm-import').onclick = () =>
+      restoreRequest('/restore/action', post((includeUncertain.checked ? 'a:' : 's:') + preview.ticket), '正在保存记录…');
+    el('cancel-import').onclick = () =>
+      restoreRequest('/restore/action', post('c:' + preview.ticket), '正在取消…');
+    el('review-prev').onclick = () =>
+      restoreRequest('/restore?page=' + (preview.page - 1), undefined, '正在读取待核对记录…');
+    el('review-next').onclick = () =>
+      restoreRequest('/restore?page=' + (preview.page + 1), undefined, '正在读取待核对记录…');
+    retryClock.onclick = connect;
+
+    readFilters();
+    updateImportControls();
+    connect();
   </script>
 </body>
 </html>

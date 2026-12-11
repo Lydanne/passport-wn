@@ -94,19 +94,49 @@ static void numbered_backups(void)
     free(file);
 }
 
-static void previous_versions_are_rejected(void)
+static void legacy_backups(void)
 {
-    uint8_t file[FEED_BACKUP_HEADER] = {'P', 'A', 'S', 'S', 'W', 'N', 1, 0};
+    uint8_t file[FEED_BACKUP_HEADER + 16] = {'P', 'A', 'S', 'S', 'W', 'N', 1, 0};
+    uint8_t *entries = file + FEED_BACKUP_HEADER;
+    backup_write_u32(file + 8, 2);
+    backup_write_u32(entries, 100);
+    backup_write_u32(entries + 4, (FEED_TYPE_POWDER << 16) | 75);
+    memcpy(entries + 8, entries, 8);
     update_crc(file, sizeof(file));
     unsigned count;
-    assert(!feeding_backup_read(file, sizeof(file), &count));
+    assert(feeding_backup_read(file, sizeof(file), &count) && count == 2);
+    feeding_data_t local;
+    feeding_defaults(&local);
+    feeding_import_t report;
+    assert(feeding_backup_prepare(&local, file, count, &report) && report.additions == 2);
+    assert(feeding_append(&local, feeding_backup_record(file, 0)));
+    assert(feeding_backup_prepare(&local, file, count, &report));
+    assert(report.additions == 1 && report.uncertain == 1 && report.retained == 1);
+    assert(feeding_append(&local, feeding_backup_record(file, 0)));
+
+    memcpy(entries + 8, entries, 8);
+    update_crc(file, sizeof(file));
+    assert(feeding_backup_read(file, sizeof(file), &count));
+    assert(feeding_backup_prepare(&local, file, count, &report) && !report.additions && report.retained == 2);
+
     file[6] = 2;
+    backup_write_u32(file + 8, 1);
+    backup_write_u32(entries + 8, 20);
+    backup_write_u32(entries + 12, 3);
+    update_crc(file, sizeof(file));
+    assert(feeding_backup_read(file, sizeof(file), &count) && count == 1);
+    assert(!feeding_backup_read(file, sizeof(file) - 1, &count));
+    feeding_record_t v2 = feeding_backup_record(file, 0);
+    assert(v2.id == (3 * (UINT64_C(1) << 32) + 20) && v2.ml == 75 && !v2.flags && !v2.edited_at);
+    assert(feeding_append(&local, v2));
+    assert(feeding_backup_prepare(&local, file, 1, &report) && !report.additions && report.retained == 1);
+    file[6] = 5;
     assert(!feeding_backup_read(file, sizeof(file), &count));
 }
 
 int main(void)
 {
     numbered_backups();
-    previous_versions_are_rejected();
+    legacy_backups();
     puts("Feeding backup tests passed");
 }

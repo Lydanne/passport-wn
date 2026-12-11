@@ -1,5 +1,7 @@
 #include "feeding_store.h"
 
+#include <string.h>
+
 #include "esp_random.h"
 #include "nvs.h"
 #include "nvs_flash.h"
@@ -9,12 +11,88 @@ static const char *const name = "feeding";
 static const char *const snapshot = "snapshot";
 static nvs_handle_t s_handle;
 
+enum { SNAPSHOT_V01 = 3 };
+
+// Layout written by v0.1.0. It stored a birth date without a time and had no record confirmation flags.
+typedef struct {
+    uint32_t version, clock_seed;
+    struct {
+        uint32_t first_at;
+        uint16_t interval_min;
+        uint8_t enabled, volume, month, formula_type, special, dark, pattern, reserved[3];
+    } settings;
+    feeding_plan_t plans[FEEDING_PLAN_SLOTS];
+    uint32_t settled[FEEDING_SETTLED_SLOTS];
+    uint16_t count, head;
+    uint8_t next_settled, record_silent, record_guard_disabled, reserved;
+    uint16_t birth_day;
+    uint8_t age_automatic, interval_mode;
+    uint64_t next_id;
+} legacy_header_t;
+
+typedef struct {
+    uint32_t stamp;
+    uint16_t ml;
+    uint8_t type, reserved;
+    uint64_t id;
+} legacy_record_t;
+
+enum { SNAPSHOT_V01_SIZE = sizeof(legacy_header_t) + FEEDING_CAPACITY * sizeof(legacy_record_t) };
+_Static_assert(sizeof(legacy_header_t) == 256 && sizeof(legacy_record_t) == 16, "v0.1.0 snapshot layout");
+_Static_assert(offsetof(feeding_data_t, records) >= sizeof(legacy_header_t), "In-place migration");
+
 static uint64_t initial_record_id(void)
 {
     uint64_t seed;
     esp_fill_random(&seed, sizeof(seed));
     // Allocate from a randomly chosen range, independent of the device MAC and clock.
     return (seed & (UINT64_MAX >> 1)) + 1;
+}
+
+static bool migrate_v01(feeding_data_t *data)
+{
+    legacy_header_t old;
+    const uint8_t *bytes = (const uint8_t *)data;
+    memcpy(&old, bytes, sizeof(old));
+    if (old.count > FEEDING_CAPACITY || old.head >= FEEDING_CAPACITY || old.age_automatic > 1) {
+        return false;
+    }
+
+    // Expand from the end to avoid overwriting any legacy slot that has yet to be read.
+    for (unsigned slot = FEEDING_CAPACITY; slot-- > 0;) {
+        feeding_record_t record = {0};
+        unsigned age = (old.head + FEEDING_CAPACITY - 1 - slot) % FEEDING_CAPACITY;
+        if (age < old.count) {
+            legacy_record_t saved;
+            memcpy(&saved, bytes + sizeof(old) + slot * sizeof(saved), sizeof(saved));
+            if (saved.reserved || saved.type >= FEED_TYPE_MIXED) {
+                return false;
+            }
+            record = (feeding_record_t){.stamp = saved.stamp, .ml = saved.ml, .type = saved.type, .id = saved.id};
+        }
+        data->records[slot] = record;
+    }
+
+    memset(data, 0, offsetof(feeding_data_t, records));
+    data->version = FEEDING_VERSION;
+    data->clock_seed = old.clock_seed;
+    data->settings = (feeding_settings_t){
+        .first_at = old.settings.first_at, .interval_min = old.settings.interval_min,
+        .enabled = old.settings.enabled, .volume = old.settings.volume, .formula_type = old.settings.formula_type,
+        .special = old.settings.special, .dark = old.settings.dark, .pattern = old.settings.pattern,
+    };
+    memcpy(data->plans, old.plans, sizeof(data->plans));
+    memcpy(data->settled, old.settled, sizeof(data->settled));
+    data->count = old.count;
+    data->head = old.head;
+    data->next_settled = old.next_settled;
+    data->record_silent = old.record_silent;
+    data->record_guard_disabled = old.record_guard_disabled;
+    data->birth.birth_day = old.birth_day;
+    data->birth.interval_mode = old.interval_mode;
+    data->birth_guide_done = old.clock_seed || old.birth_day;
+    data->next_id = old.next_id;
+    return feeding_validate(data);
 }
 
 esp_err_t feeding_store_open(feeding_data_t *data)
@@ -44,11 +122,7 @@ esp_err_t feeding_store_open(feeding_data_t *data)
             return ESP_OK;
         }
     }
-    if (error == ESP_OK && size >= sizeof(data->version) && data->version &&
-        data->version < FEEDING_VERSION_WITHOUT_CONFIRMATION) {
-        // Start fresh on upgrade. Replace only this application's snapshot.
-        feeding_defaults(data);
-        data->next_id = initial_record_id();
+    if (error == ESP_OK && size == SNAPSHOT_V01_SIZE && data->version == SNAPSHOT_V01 && migrate_v01(data)) {
         error = feeding_store_save(data);
         if (error == ESP_OK) {
             return ESP_OK;

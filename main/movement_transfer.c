@@ -1,4 +1,5 @@
 #include "movement_transfer.h"
+#include "movement_transfer_http.h"
 
 #include <fcntl.h>
 #include <stdatomic.h>
@@ -8,11 +9,9 @@
 #include <unistd.h>
 
 #include "esp_event.h"
-#include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
-#include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "esp_wifi_default.h"
@@ -40,6 +39,8 @@ static const char invalid_file[] = "备份格式有误或文件已损坏"; // gl
 static const char upload_received[] = "备份已接收，请在设备上确认导入"; // glyph-check: ignore
 static const char invalid_clock[] = "手机时间无效，请检查日期和时间"; // glyph-check: ignore
 static const char clock_received[] = "已发送手机时间，请查看设备屏幕"; // glyph-check: ignore
+static const char clock_save_failed[] = "未能同步手机时间，请刷新后重试"; // glyph-check: ignore
+static const char clock_synced[] = "已同步手机时间"; // glyph-check: ignore
 
 static httpd_handle_t s_server;
 static esp_netif_t *s_ap;
@@ -59,20 +60,21 @@ static movement_clock_sample_t s_phone_clock;
 
 static bool backup_enabled(void)
 {
-    return s_log || s_options.backup;
+    return s_log || s_options.route_count;
 }
 
 static bool accepting_requests(void)
 {
     return atomic_load(&s_accepting) && atomic_load(&s_event) == MOVEMENT_TRANSFER_ACTIVE &&
-           esp_timer_get_time() < s_deadline;
+           (s_options.route_count || esp_timer_get_time() < s_deadline);
 }
 
-static esp_err_t reply_error(httpd_req_t *request, const char *status, const char *message)
+esp_err_t passport_http_error(httpd_req_t *request, const char *status, const char *message)
 {
     httpd_resp_set_status(request, status);
     httpd_resp_set_type(request, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(request, "Connection", "close");
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     httpd_resp_sendstr(request, message);
     // Close the connection without draining a rejected request body.
     return ESP_FAIL;
@@ -85,22 +87,22 @@ static bool local_host(httpd_req_t *request)
            (!strcmp(host, MOVEMENT_TRANSFER_HOST) || !strcmp(host, MOVEMENT_TRANSFER_HOST ":80"));
 }
 
-static bool check_request(httpd_req_t *request)
+bool passport_http_check(httpd_req_t *request)
 {
     if (!local_host(request)) {
-        reply_error(request, "403 Forbidden", use_device_address);
+        passport_http_error(request, "403 Forbidden", use_device_address);
         return false;
     }
     if (!accepting_requests()) {
-        reply_error(request, "409 Conflict", closed_transfer);
+        passport_http_error(request, "409 Conflict", closed_transfer);
         return false;
     }
-    if (request->method == HTTP_POST) {
+    if (request->method != HTTP_GET) {
         // Cross-origin forms cannot set this header and the server has no CORS preflight.
         char intent[2];
         if (httpd_req_get_hdr_value_str(request, "X-Passport-Transfer", intent, sizeof(intent)) != ESP_OK ||
             strcmp(intent, "1")) {
-            reply_error(request, "403 Forbidden", use_device_page);
+            passport_http_error(request, "403 Forbidden", use_device_page);
             return false;
         }
     }
@@ -109,17 +111,20 @@ static bool check_request(httpd_req_t *request)
     return true;
 }
 
-static bool receive_body(httpd_req_t *request, char *data, size_t size)
+bool passport_http_receive(httpd_req_t *request, char *data, size_t size)
 {
+    int64_t deadline = esp_timer_get_time() + 15 * SECOND_US;
     for (size_t received = 0; received < size;) {
-        int bytes = accepting_requests() ?
-                    httpd_req_recv(request, data + received, size - received) : 0;
+        if (!accepting_requests() || esp_timer_get_time() >= deadline) {
+            return false;
+        }
+        int bytes = httpd_req_recv(request, data + received, size - received);
         if (bytes <= 0) {
             return false;
         }
         received += (size_t)bytes;
     }
-    return true;
+    return accepting_requests();
 }
 
 static void finish_transfer(movement_transfer_event_t event)
@@ -149,7 +154,7 @@ static esp_err_t serve_page(httpd_req_t *request)
     if (!local_host(request) && accepting_requests()) {
         return redirect_to_portal(request);
     }
-    if (!check_request(request)) {
+    if (!passport_http_check(request)) {
         return ESP_FAIL;
     }
     httpd_resp_set_type(request, "text/html; charset=utf-8");
@@ -161,7 +166,7 @@ static esp_err_t serve_page(httpd_req_t *request)
 
 static esp_err_t serve_session(httpd_req_t *request)
 {
-    if (!check_request(request)) {
+    if (!passport_http_check(request)) {
         return ESP_FAIL;
     }
     char body[48];
@@ -173,29 +178,22 @@ static esp_err_t serve_session(httpd_req_t *request)
 
 static esp_err_t export_backup(httpd_req_t *request)
 {
-    if (!check_request(request)) {
+    if (!passport_http_check(request)) {
         return ESP_FAIL;
     }
-    size_t size = s_options.backup_size;
-    const uint8_t *data = s_options.backup;
-    uint8_t *legacy = NULL;
+    size_t size = movement_backup_size(s_log);
+    uint8_t *data = malloc(size);
     if (!data) {
-        size = movement_backup_size(s_log);
-        legacy = malloc(size);
-        if (!legacy) {
-            return reply_error(request, "503 Service Unavailable", out_of_memory);
-        }
-        if (!movement_backup_write(s_log, legacy, size)) {
-            free(legacy);
-            return reply_error(request, "500 Internal Server Error", export_failed);
-        }
-        data = legacy;
+        return passport_http_error(request, "503 Service Unavailable", out_of_memory);
+    }
+    if (!movement_backup_write(s_log, data, size)) {
+        free(data);
+        return passport_http_error(request, "500 Internal Server Error", export_failed);
     }
     httpd_resp_set_type(request, "application/octet-stream");
-    httpd_resp_set_hdr(request, "Content-Disposition",
-                       s_options.download_header ? s_options.download_header : "attachment; filename=passport-td.tdbak");
+    httpd_resp_set_hdr(request, "Content-Disposition", "attachment; filename=passport-td.tdbak");
     esp_err_t error = httpd_resp_send(request, (const char *)data, size);
-    free(legacy);
+    free(data);
     if (error == ESP_OK) {
         finish_transfer(MOVEMENT_TRANSFER_EXPORTED);
     }
@@ -204,33 +202,29 @@ static esp_err_t export_backup(httpd_req_t *request)
 
 static esp_err_t import_backup(httpd_req_t *request)
 {
-    if (!check_request(request)) {
+    if (!passport_http_check(request)) {
         return ESP_FAIL;
     }
     size_t size = request->content_len;
-    size_t minimum = s_options.backup ? s_options.min_upload : MOVEMENT_BACKUP_HEADER_SIZE;
-    size_t maximum = s_options.backup ? s_options.max_upload : MOVEMENT_BACKUP_MAX_SIZE;
-    if (size < minimum || size > maximum) {
-        return reply_error(request, "400 Bad Request", invalid_size);
+    if (size < MOVEMENT_BACKUP_HEADER_SIZE || size > MOVEMENT_BACKUP_MAX_SIZE) {
+        return passport_http_error(request, "400 Bad Request", invalid_size);
     }
     uint8_t *data = malloc(size);
     if (!data) {
-        return reply_error(request, "503 Service Unavailable", out_of_memory);
+        return passport_http_error(request, "503 Service Unavailable", out_of_memory);
     }
-    if (!receive_body(request, (char *)data, size)) {
+    if (!passport_http_receive(request, (char *)data, size)) {
         free(data);
-        return reply_error(request, "408 Request Timeout", incomplete_file);
+        return passport_http_error(request, "408 Request Timeout", incomplete_file);
     }
     unsigned count;
-    bool decoded = s_options.decode_upload ? s_options.decode_upload(data, size, &count)
-                                          : movement_backup_read(data, size, (uint32_t *)data, MOVEMENT_CAPACITY, &count);
-    if (!decoded) {
+    if (!movement_backup_read(data, size, (uint32_t *)data, MOVEMENT_CAPACITY, &count)) {
         free(data);
-        return reply_error(request, "400 Bad Request", invalid_file);
+        return passport_http_error(request, "400 Bad Request", invalid_file);
     }
     if (!accepting_requests()) {
         free(data);
-        return reply_error(request, "409 Conflict", closed_transfer);
+        return passport_http_error(request, "409 Conflict", closed_transfer);
     }
 
     s_upload = data;
@@ -242,24 +236,34 @@ static esp_err_t import_backup(httpd_req_t *request)
 
 static esp_err_t receive_clock(httpd_req_t *request)
 {
-    if (!check_request(request)) {
+    if (!passport_http_check(request)) {
         return ESP_FAIL;
     }
     if (!atomic_load(&s_needs_clock)) {
-        return reply_error(request, "409 Conflict", closed_transfer);
+        return passport_http_error(request, "409 Conflict", closed_transfer);
     }
     char digits[MOVEMENT_PHONE_TIME_MAX_DIGITS];
     size_t size = request->content_len;
     if (!size || size > sizeof(digits)) {
-        return reply_error(request, "400 Bad Request", invalid_clock);
+        return passport_http_error(request, "400 Bad Request", invalid_clock);
     }
-    if (!receive_body(request, digits, size) || !accepting_requests()) {
-        return reply_error(request, "408 Request Timeout", closed_transfer);
+    if (!passport_http_receive(request, digits, size)) {
+        return passport_http_error(request, "408 Request Timeout", closed_transfer);
     }
-    if (!movement_clock_parse(digits, size, esp_timer_get_time(), &s_phone_clock)) {
-        return reply_error(request, "400 Bad Request", invalid_clock);
+    movement_clock_sample_t sample;
+    if (!movement_clock_parse(digits, size, esp_timer_get_time(), &sample)) {
+        return passport_http_error(request, "400 Bad Request", invalid_clock);
+    }
+    if (s_options.sync_clock) {
+        if (!s_options.sync_clock(sample)) {
+            return passport_http_error(request, "503 Service Unavailable", clock_save_failed);
+        }
+        atomic_store(&s_needs_clock, false);
+        httpd_resp_set_type(request, "text/plain; charset=utf-8");
+        return httpd_resp_sendstr(request, clock_synced);
     }
 
+    s_phone_clock = sample;
     atomic_store(&s_needs_clock, false);
     atomic_store(&s_clock_pending, true);
     if (!backup_enabled()) {
@@ -279,9 +283,12 @@ static esp_err_t start_server(void)
         {.uri = "/backup", .method = HTTP_GET, .handler = export_backup},
         {.uri = "/restore", .method = HTTP_POST, .handler = import_backup},
     };
-    const size_t route_count = sizeof(routes) / sizeof(routes[0]) - (backup_enabled() ? 0 : 2);
+    const size_t route_count = sizeof(routes) / sizeof(routes[0]) - (s_log ? 0 : 2);
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = route_count;
+    config.max_uri_handlers = route_count + s_options.route_count;
+    if (s_options.route_count) {
+        config.stack_size = 6144;
+    }
     config.max_open_sockets = 4;
     config.lru_purge_enable = true;
     config.recv_wait_timeout = 2;
@@ -289,6 +296,9 @@ static esp_err_t start_server(void)
     esp_err_t error = httpd_start(&s_server, &config);
     for (size_t i = 0; error == ESP_OK && i < route_count; ++i) {
         error = httpd_register_uri_handler(s_server, &routes[i]);
+    }
+    for (size_t i = 0; error == ESP_OK && i < s_options.route_count; ++i) {
+        error = httpd_register_uri_handler(s_server, &s_options.routes[i]);
     }
     return error == ESP_OK ? httpd_register_err_handler(s_server, HTTPD_404_NOT_FOUND, portal_not_found) : error;
 }
@@ -385,8 +395,7 @@ static esp_err_t prepare_network(void)
 }
 
 static esp_err_t start_transfer(const movement_log_t *log, const passport_transfer_options_t *options,
-                                bool needs_clock, char ssid[MOVEMENT_TRANSFER_SSID_SIZE],
-                                char password[PASSPORT_TRANSFER_PASSWORD_SIZE])
+                                bool needs_clock, char ssid[MOVEMENT_TRANSFER_SSID_SIZE])
 {
     if (s_server || s_ap || s_wifi_initialized || s_upload || s_dns_socket >= 0) {
         return ESP_ERR_INVALID_STATE;
@@ -419,16 +428,8 @@ static esp_err_t start_transfer(const movement_log_t *log, const passport_transf
     snprintf(ssid, MOVEMENT_TRANSFER_SSID_SIZE, "%s-%02x%02x%02x",
              s_options.ssid_prefix ? s_options.ssid_prefix : "Passport-TD",
              (unsigned)mac[3], (unsigned)mac[4], (unsigned)mac[5]);
-    memcpy(ap.ap.ssid, ssid, MOVEMENT_TRANSFER_SSID_SIZE);
-    if (password) {
-        password[0] = '\0';
-        if (s_options.backup) {
-            snprintf(password, PASSPORT_TRANSFER_PASSWORD_SIZE, "%08u",
-                     (unsigned)(esp_random() % 100000000u));
-            memcpy(ap.ap.password, password, PASSPORT_TRANSFER_PASSWORD_SIZE);
-            ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
-        }
-    }
+    ap.ap.ssid_len = strlen(ssid);
+    memcpy(ap.ap.ssid, ssid, ap.ap.ssid_len);
     error = esp_wifi_set_storage(WIFI_STORAGE_RAM);
     if (error == ESP_OK) {
         error = esp_wifi_set_mode(WIFI_MODE_AP);
@@ -459,18 +460,22 @@ static esp_err_t start_transfer(const movement_log_t *log, const passport_transf
 esp_err_t movement_transfer_start(const movement_log_t *log, bool needs_clock,
                                   char ssid[MOVEMENT_TRANSFER_SSID_SIZE])
 {
-    return start_transfer(log, NULL, needs_clock, ssid, NULL);
+    return start_transfer(log, NULL, needs_clock, ssid);
 }
 
 esp_err_t passport_transfer_start(const passport_transfer_options_t *options, bool needs_clock,
-                                 char ssid[MOVEMENT_TRANSFER_SSID_SIZE],
-                                 char password[PASSPORT_TRANSFER_PASSWORD_SIZE])
+                                  char ssid[MOVEMENT_TRANSFER_SSID_SIZE])
 {
-    return start_transfer(NULL, options, needs_clock, ssid, password);
+    return start_transfer(NULL, options, needs_clock, ssid);
 }
 
 movement_transfer_event_t movement_transfer_poll(int64_t now, unsigned *seconds_left)
 {
+    if (s_options.route_count) {
+        poll_portal_dns();
+        *seconds_left = 0;
+        return MOVEMENT_TRANSFER_ACTIVE;
+    }
     movement_transfer_event_t event = atomic_load(&s_event);
     // Let the browser receive the response before stopping the AP.
     if (event != MOVEMENT_TRANSFER_ACTIVE) {
@@ -496,12 +501,24 @@ bool movement_transfer_take_clock(movement_clock_sample_t *sample)
     return true;
 }
 
-esp_err_t passport_transfer_stop(void **upload, unsigned *count)
+void passport_transfer_begin_close(void)
 {
     atomic_store(&s_accepting, false);
+}
+
+esp_err_t passport_transfer_stop(void **upload, unsigned *count)
+{
+    passport_transfer_begin_close();
     if (s_dns_socket >= 0) {
         close(s_dns_socket);
         s_dns_socket = -1;
+    }
+    if (s_server) {
+        esp_err_t error = httpd_stop(s_server);
+        if (error != ESP_OK) {
+            return error;
+        }
+        s_server = NULL;
     }
     esp_err_t error = ESP_OK;
     if (s_wifi_running) {
@@ -509,14 +526,6 @@ esp_err_t passport_transfer_stop(void **upload, unsigned *count)
         if (error == ESP_OK || error == ESP_ERR_WIFI_NOT_STARTED || error == ESP_ERR_WIFI_NOT_INIT) {
             s_wifi_running = false;
             error = ESP_OK;
-        }
-    }
-    if (s_server) {
-        esp_err_t http_error = httpd_stop(s_server);
-        if (http_error == ESP_OK) {
-            s_server = NULL;
-        } else {
-            error = http_error;
         }
     }
     if (error != ESP_OK) {

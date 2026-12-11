@@ -39,15 +39,19 @@ static const feeding_palette_t *s_palette;
 
 static lv_obj_t *s_screen, *s_overlay;
 static lv_font_t s_countdown_font;
+typedef enum { HOME_NONE, HOME_REMINDER, HOME_RECORDS } home_layout_t;
+static home_layout_t s_home_layout;
 static struct {
     lv_obj_t *today_label, *today_count, *birth_age, *date, *battery;
     lv_obj_t *reminder_card, *reminder_label, *reminder_time, *reminder_value, *reminder_detail;
     lv_obj_t *countdown, *seconds, *progress;
-    lv_obj_t *last_label, *last_time, *last_elapsed, *last_amount;
+    lv_obj_t *last_time, *last_elapsed, *last_amount;
     lv_obj_t *feedback, *action_card, *action;
-    lv_obj_t *shortcuts, *down, *attention_hint;
+    lv_obj_t *shortcuts, *attention_hint;
 } s_home;
-static bool s_home_visible;
+static struct {
+    lv_obj_t *title, *elapsed, *details, *time, *amount, *amount_label;
+} s_records_home;
 static unsigned s_overlay_state;
 
 const char *feeding_ui_type(unsigned type)
@@ -151,14 +155,8 @@ static bool countdown_glyph(const lv_font_t *font, lv_font_glyph_dsc_t *glyph,
     return found;
 }
 
-static void build_home(void)
+static void build_reminder_home(void)
 {
-    s_home.today_label = small(20, 15, 34, muted, "");
-    s_home.today_count = text_at(s_screen, 58, 8, 84, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, "");
-    s_home.birth_age = small(20, 33, 114, muted, "");
-    s_home.battery = text_at(s_screen, 141, 14, 79, &lv_font_montserrat_14, ink, LV_TEXT_ALIGN_RIGHT, "");
-    s_home.date = text_at(s_screen, 134, 33, 86, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "");
-
     s_home.reminder_card = block(s_screen, 14, 56, 212, 118, 16, sheet);
     s_home.reminder_label = text_at(s_home.reminder_card, 14, 11, 92, &feeding_font_16,
                                     accent, LV_TEXT_ALIGN_LEFT, "");
@@ -187,20 +185,50 @@ static void build_home(void)
     lv_obj_set_style_bg_color(s_home.progress, lv_color_hex(accent), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(s_home.progress, LV_OPA_COVER, LV_PART_INDICATOR);
 
-    s_home.last_label = small(20, 183, 96, muted, "");
+    small(20, 183, 96, muted, "上次喂奶");
     s_home.last_time = text_at(s_screen, 20, 201, 98, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, "");
     s_home.last_elapsed = text_at(s_screen, 118, 207, 102, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "");
     s_home.last_amount = text_at(s_screen, 101, 183, 119, &feeding_font_16, ink, LV_TEXT_ALIGN_RIGHT, "");
+}
 
+static void build_records_home(void)
+{
+    lv_obj_t *card = block(s_screen, 14, 59, 212, 148, 16, sheet);
+    s_records_home.title = text_at(card, 14, 12, 90, &feeding_font_16, muted, LV_TEXT_ALIGN_LEFT, "");
+    s_records_home.elapsed = text_at(card, 14, 38, 184, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, "");
+
+    s_records_home.details = block(card, 14, 83, 184, 53, 0, sheet);
+    block(s_records_home.details, 0, 0, 184, 1, 0, grid);
+    text_at(s_records_home.details, 0, 8, 98, &feeding_font_16, muted, LV_TEXT_ALIGN_LEFT, "记录时间");
+    s_records_home.time = text_at(s_records_home.details, 0, 30, 104, &feeding_font_16, ink, LV_TEXT_ALIGN_LEFT, "");
+    s_records_home.amount_label = text_at(s_records_home.details, 106, 8, 78, &feeding_font_16,
+                                          muted, LV_TEXT_ALIGN_RIGHT, "奶量");
+    s_records_home.amount = text_at(s_records_home.details, 106, 30, 78, &feeding_font_16,
+                                    ink, LV_TEXT_ALIGN_RIGHT, "");
+}
+
+static void build_home(home_layout_t layout)
+{
+    s_home.today_label = small(20, 15, 34, muted, "");
+    s_home.today_count = text_at(s_screen, 58, 8, 84, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, "");
+    s_home.birth_age = small(20, 33, 114, muted, "");
+    s_home.battery = text_at(s_screen, 141, 14, 79, &lv_font_montserrat_14, ink, LV_TEXT_ALIGN_RIGHT, "");
+    s_home.date = text_at(s_screen, 134, 33, 86, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "");
+    if (layout == HOME_RECORDS) {
+        build_records_home();
+    } else {
+        build_reminder_home();
+    }
     s_home.feedback = center(14, 229, 212, &feeding_font_16, accent, "");
     s_home.action_card = block(s_screen, 24, 252, 192, 36, 9, s_palette->home_action);
     s_home.action = text_at(s_home.action_card, 0, 3, 192, &feeding_font_24,
                             ink, LV_TEXT_ALIGN_CENTER, "");
 
     s_home.shortcuts = block(s_screen, 14, 298, 212, 20, 0, paper);
-    text_at(s_home.shortcuts, 5, 0, 52, &feeding_font_16, muted, LV_TEXT_ALIGN_LEFT, "↑ 趋势");
-    text_at(s_home.shortcuts, 63, 0, 86, &feeding_font_16, muted, LV_TEXT_ALIGN_CENTER, "长按 菜单");
-    s_home.down = text_at(s_home.shortcuts, 155, 0, 52, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "");
+    text_at(s_home.shortcuts, 4, 0, 34, &feeding_font_16, accent, LV_TEXT_ALIGN_LEFT, "长按");
+    text_at(s_home.shortcuts, 43, 0, 51, &feeding_font_16, muted, LV_TEXT_ALIGN_LEFT, "↑七日");
+    text_at(s_home.shortcuts, 95, 0, 60, &feeding_font_16, muted, LV_TEXT_ALIGN_CENTER, "OK 菜单");
+    text_at(s_home.shortcuts, 157, 0, 51, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "↓今日");
     s_home.attention_hint = center(14, 298, 212, &feeding_font_16, muted, "停铃后再按中键记录");
 }
 
@@ -272,8 +300,7 @@ static void draw_home_header(const feeding_view_t *view)
     set_text(s_home.battery, battery);
 }
 
-static void draw_home_reminder(const feeding_view_t *view, bool show_last,
-                               const char *last_time, const char *last_elapsed)
+static void draw_home_reminder(const feeding_view_t *view)
 {
     char countdown[36] = "", seconds[8] = "", time[20] = "";
     const char *label = "下次提醒";
@@ -286,17 +313,13 @@ static void draw_home_reminder(const feeding_view_t *view, bool show_last,
         detail = "暂时无法保存记录";
     } else if (!view->clock_ready) {
         value = "请先校时";
-        detail = "长按上键可手机对时";
+        detail = "按中键打开校时";
     } else if (view->attention) {
         label = "提醒待确认";
         value = "已到时间";
         home_timestamp(time, sizeof(time), view->due, view);
         detail = view->sound_failed ? "声音播放失败" : "";
         card = s_palette->home_alarm;
-    } else if (show_last) {
-        label = "上次喂奶";
-        value = last_time;
-        detail = view->has_latest ? last_elapsed : "按中键记一笔";
     } else {
         switch (view->alarm) {
         case FEED_ALARM_WAITING: {
@@ -383,33 +406,56 @@ static void home_last_copy(const feeding_view_t *view, char time[20], char elaps
     }
 }
 
-static void draw_home(const feeding_view_t *view)
+static void draw_records_home(const feeding_view_t *view, const char *time, const char *elapsed)
 {
-    char last_time[20], last_elapsed[32] = "", amount[32] = "";
-    bool show_last = view->silent && view->clock_ready && view->storage_ready && !view->attention;
-    home_last_copy(view, last_time, last_elapsed);
-    draw_home_header(view);
-    draw_home_reminder(view, show_last, last_time, last_elapsed);
+    bool details = view->storage_ready && view->has_latest;
+    const char *headline = !view->storage_ready ? "存储不可用" : !view->clock_ready ? "请先校时"
+                         : details ? elapsed : "暂无喂奶记录";
+    set_text(s_records_home.title, details ? "上次喂奶" : "喂奶记录");
+    set_text(s_records_home.elapsed, headline);
+    lv_obj_set_flag(s_records_home.details, LV_OBJ_FLAG_HIDDEN, !details);
+    if (details) {
+        char amount[16] = "未填写";
+        if (view->latest_ml) {
+            snprintf(amount, sizeof(amount), "%u mL", view->latest_ml);
+        }
+        set_text(s_records_home.time, time);
+        set_text(s_records_home.amount_label, view->latest_amount_source ? view->latest_amount_source : "奶量");
+        set_text(s_records_home.amount, amount);
+    }
+}
+
+static void draw_last_feed(const feeding_view_t *view, const char *time, const char *elapsed)
+{
+    char amount[32] = "";
     if (view->latest_ml && view->latest_amount_source) {
         snprintf(amount, sizeof(amount), "%s %u mL", view->latest_amount_source, view->latest_ml);
     }
     bool dated = view->has_latest && (!view->clock_ready || view->latest / MOVEMENT_DAY != view->now / MOVEMENT_DAY);
-    const lv_font_t *last_font = !show_last && dated ? &feeding_font_16 : &feeding_font_24;
+    const lv_font_t *last_font = dated ? &feeding_font_16 : &feeding_font_24;
     if (lv_obj_get_style_text_font(s_home.last_time, LV_PART_MAIN) != last_font) {
         lv_obj_set_style_text_font(s_home.last_time, last_font, LV_PART_MAIN);
         lv_obj_set_y(s_home.last_time, last_font == &feeding_font_16 ? 207 : 201);
     }
-    int amount_y = show_last ? 67 : 183;
-    if (lv_obj_get_y(s_home.last_amount) != amount_y) {
-        lv_obj_set_pos(s_home.last_amount, show_last ? 93 : 101, amount_y);
-    }
-    set_text(s_home.last_label, show_last ? "提醒已关闭" : "上次喂奶");
-    set_text(s_home.last_time, show_last ? "" : last_time);
-    set_text(s_home.last_elapsed, show_last ? "" : last_elapsed);
+    set_text(s_home.last_time, time);
+    set_text(s_home.last_elapsed, elapsed);
     set_text(s_home.last_amount, amount);
+}
+
+static void draw_home(const feeding_view_t *view, home_layout_t layout)
+{
+    char last_time[20], last_elapsed[32] = "";
+    home_last_copy(view, last_time, last_elapsed);
+    draw_home_header(view);
+    if (layout == HOME_RECORDS) {
+        draw_records_home(view, last_time, last_elapsed);
+    } else {
+        draw_home_reminder(view);
+        draw_last_feed(view, last_time, last_elapsed);
+    }
 
     const char *action = "记一笔";
-    const char *feedback = view->notice ? view->notice : "";
+    const char *feedback = view->notice ? view->notice : view->quick_fill ? "短按下键看明细" : "";
     char wait[32];
     uint32_t action_color = s_palette->home_action;
     if (view->attention) {
@@ -430,13 +476,16 @@ static void draw_home(const feeding_view_t *view)
     lv_obj_set_flag(s_home.attention_hint, LV_OBJ_FLAG_HIDDEN, !view->attention);
     set_text(s_home.feedback, feedback);
     set_text(s_home.action, action);
-    set_text(s_home.down, view->quick_fill ? "↓ 明细" : "↓ 记录");
 }
 
 static void draw_list(const feeding_view_t *view)
 {
     title(view);
-    enum { row_height = 40, row_step = 45, text_left = 23, text_right = 219, value_gap = 8 };
+    enum { text_left = 23, text_right = 219, value_gap = 8 };
+    const bool compact = view->row_count > 4 || view->page_count > 1;
+    const int row_height = compact ? 26 : 40;
+    const int row_step = row_height + (compact ? 3 : 5);
+    const int top = view->subtitle_detail ? 94 : compact ? 78 : 82;
     const int line_height = lv_font_get_line_height(&feeding_font_16);
     // A read-only list puts focus past the last item to leave every row unselected.
     unsigned first = view->focus < view->row_count
@@ -444,14 +493,14 @@ static void draw_list(const feeding_view_t *view)
     for (unsigned row = 0; row < FEED_UI_ROWS_ON_SCREEN && first + row < view->row_count; ++row) {
         unsigned index = first + row;
         const feeding_ui_row_t *entry = &view->rows[index];
-        int y = (view->subtitle_detail ? 94 : 82) + row_step * row;
+        int y = top + row_step * row;
         int text_y = y + (row_height - line_height) / 2;
         int x = text_left;
         bool active = index == view->focus;
-        block(s_screen, 13, y, 214, row_height, 10, active ? highlight : sheet);
+        block(s_screen, 13, y, 214, row_height, compact ? 7 : 10, active ? highlight : sheet);
         if (entry->status != FEED_ROW_NO_STATUS) {
             uint32_t color = entry->status == FEED_ROW_EDITED ? s_palette->edited_mark : s_palette->unedited_mark;
-            lv_obj_t *dot = block(s_screen, 17, y + 16, 8, 8, 4, color);
+            lv_obj_t *dot = block(s_screen, 17, y + (row_height - 8) / 2, 8, 8, 4, color);
             if (entry->needs_review) {
                 lv_obj_set_style_bg_opa(dot, LV_OPA_TRANSP, 0);
                 lv_obj_set_style_border_color(dot, lv_color_hex(color), 0);
@@ -459,7 +508,7 @@ static void draw_list(const feeding_view_t *view)
             }
             x += 6;
         } else if (active && view->editing) {
-            block(s_screen, 17, y + 10, 3, 20, 2, gold);
+            block(s_screen, 17, text_y, 3, line_height, 2, gold);
         }
         int name_width = text_right - x;
         if (entry->value[0]) {
@@ -481,29 +530,35 @@ static void draw_week(const feeding_view_t *view)
     title(view);
     if (view->week_end >= 0) {
         unsigned highest = 1;
-        for (unsigned i = 0; i < 7; ++i) {
+        for (unsigned i = 0; i < MOVEMENT_WEEK_DAYS; ++i) {
             if (view->week[i].count > highest) {
                 highest = view->week[i].count;
             }
         }
-        block(s_screen, 13, 83, 214, 123, 14, sheet);
-        block(s_screen, 22, 169, 196, 1, 0, grid);
-        for (int i = 0; i < 7; ++i) {
+        enum { chart_bottom = 176 };
+        block(s_screen, 13, 99, 214, 107, 14, sheet);
+        block(s_screen, 22, chart_bottom + 1, 196, 1, 0, grid);
+        for (int i = 0; i < MOVEMENT_WEEK_DAYS; ++i) {
             int x = 22 + 28 * i;
-            int day = view->week_end - 6 + i;
+            int day = view->week_end - (MOVEMENT_WEEK_DAYS - 1) + i;
+            if (day < 0 || day > view->week_last_day) {
+                center(x, 181, 28, &feeding_font_16, muted, "–");
+                continue;
+            }
             const feeding_day_t *stats = &view->week[i];
             bool active = (unsigned)i == view->focus;
-            int height = stats->count ? 6 + 54 * stats->count / highest : 2;
-            block(s_screen, x + 3, 168 - height, 22, height, 4, active ? gold : bar);
+            int height = stats->count ? 6 + 46 * stats->count / highest : 2;
+            block(s_screen, x + 3, chart_bottom - height, 22, height, 4, active ? gold : bar);
             char count[8];
             snprintf(count, sizeof(count), "%u", stats->count);
-            center(x - 6, 147 - height, 40, &feeding_font_16, ink, count);
-            char date[6] = "--";
-            if (day >= 0) {
-                movement_date_t civil = movement_date_decode((uint32_t)day * MOVEMENT_DAY);
-                snprintf(date, sizeof(date), "%02d", civil.day);
+            center(x - 6, chart_bottom - 21 - height, 40, &feeding_font_16, ink, count);
+            movement_date_t civil = movement_date_decode((uint32_t)day * MOVEMENT_DAY);
+            char date[6];
+            snprintf(date, sizeof(date), "%02d", civil.day);
+            if (active) {
+                block(s_screen, x + 1, 182, 26, 20, 6, highlight);
             }
-            center(x, 175, 28, &feeding_font_16, active ? accent : muted, date);
+            center(x, 181, 28, &feeding_font_16, active ? accent : muted, date);
         }
         small(19, 211, 202, ink, view->rows[0].value);
         small(19, 230, 202, ink, view->rows[1].value);
@@ -517,22 +572,21 @@ static void draw_hours(const feeding_view_t *view)
     title(view);
     const feeding_hours_t *hours = &view->hours;
     block(s_screen, 13, 83, 214, 146, 14, sheet);
-    if (!hours->total) {
-        center(19, 136, 202, &feeding_font_16, muted, "当日暂无记录");
-        footer(view);
-        return;
-    }
-
     small(24, 91, 86, muted, "当日记录");
-    char total[24], peak_count[24], peak_time[16];
-    bool unique_peak = hours->peak_slots == 1;
+    char total[24];
     snprintf(total, sizeof(total), "%u 次", hours->total);
-    snprintf(peak_count, sizeof(peak_count), "%s %u 次", unique_peak ? "峰值" : "最高", hours->peak);
-    text_at(s_screen, 114, 91, 100, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, peak_count);
-    snprintf(peak_time, sizeof(peak_time), "%02u:00", hours->peak_hour);
     text_at(s_screen, 24, 110, 88, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, total);
-    text_at(s_screen, 114, unique_peak ? 110 : 116, 100, unique_peak ? &feeding_font_24 : &feeding_font_16,
-            accent, LV_TEXT_ALIGN_RIGHT, unique_peak ? peak_time : "无明显峰值");
+    bool unique_peak = hours->peak_slots == 1;
+    if (hours->total) {
+        char peak_count[24], peak_time[16];
+        snprintf(peak_count, sizeof(peak_count), "%s %u 次", unique_peak ? "峰值" : "最高", hours->peak);
+        text_at(s_screen, 114, 91, 100, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, peak_count);
+        snprintf(peak_time, sizeof(peak_time), "%02u:00", hours->peak_hour);
+        text_at(s_screen, 114, unique_peak ? 110 : 116, 100, unique_peak ? &feeding_font_24 : &feeding_font_16,
+                accent, LV_TEXT_ALIGN_RIGHT, unique_peak ? peak_time : "无明显峰值");
+    } else {
+        center(19, 159, 202, &feeding_font_16, muted, "当日暂无记录");
+    }
     enum { chart_bottom = 200, bar_start = 24, step = 8 };
     block(s_screen, bar_start, chart_bottom, 24 * step, 1, 0, grid);
     for (unsigned hour = 0; hour < MOVEMENT_HOURS_PER_DAY; ++hour) {
@@ -550,11 +604,13 @@ static void draw_hours(const feeding_view_t *view)
         }
     }
 
-    char first[12], last[12], times[48];
-    feeding_ui_time(first, sizeof(first), hours->first, false);
-    feeding_ui_time(last, sizeof(last), hours->last, false);
-    snprintf(times, sizeof(times), "首次 %s   末次 %s", first, last);
-    small(18, 241, 204, ink, times);
+    if (hours->total) {
+        char first[12], last[12], times[48];
+        feeding_ui_time(first, sizeof(first), hours->first, false);
+        feeding_ui_time(last, sizeof(last), hours->last, false);
+        snprintf(times, sizeof(times), "首次 %s   末次 %s", first, last);
+        small(18, 241, 204, ink, times);
+    }
     footer(view);
 }
 
@@ -751,21 +807,23 @@ void feeding_ui_draw(const feeding_view_t *view)
         s_palette = palette;
         lv_obj_set_style_bg_color(s_screen, lv_color_hex(paper), 0);
     }
-    if (view->kind != FEED_UI_HOME || !s_home_visible || palette_changed) {
+    home_layout_t home = view->kind != FEED_UI_HOME ? HOME_NONE
+                       : view->reminders_off && !view->attention ? HOME_RECORDS : HOME_REMINDER;
+    if (home == HOME_NONE || home != s_home_layout || palette_changed) {
         lv_obj_clean(s_screen);
         s_overlay = NULL;
         s_overlay_state = 0;
-        s_home_visible = view->kind == FEED_UI_HOME;
+        s_home_layout = home;
         switch (view->kind) {
-        case FEED_UI_HOME: build_home(); break;
+        case FEED_UI_HOME: build_home(home); break;
         case FEED_UI_LIST: draw_list(view); break;
         case FEED_UI_WEEK: draw_week(view); break;
         case FEED_UI_HOURS: draw_hours(view); break;
         case FEED_UI_REFERENCE: draw_reference(view); break;
         }
     }
-    if (s_home_visible) {
-        draw_home(view);
+    if (home != HOME_NONE) {
+        draw_home(view, home);
     }
     draw_attention(view);
 }
