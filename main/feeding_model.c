@@ -59,6 +59,17 @@ bool feeding_record_same_values(const feeding_record_t *a, const feeding_record_
     return a->stamp == b->stamp && a->type == b->type && a->ml == b->ml;
 }
 
+void feeding_record_confirm(feeding_record_t *record, uint8_t fields)
+{
+    record->flags |= fields & (FEED_RECORD_TYPE_CONFIRMED | FEED_RECORD_AMOUNT_CONFIRMED);
+    if (record->type == FEED_TYPE_UNKNOWN) {
+        record->flags &= ~FEED_RECORD_TYPE_CONFIRMED;
+    }
+    if (!record->ml) {
+        record->flags &= ~FEED_RECORD_AMOUNT_CONFIRMED;
+    }
+}
+
 static bool reference_valid(const char reference[FEEDING_SOURCE_CHARS + 1])
 {
     for (unsigned i = 0; i <= FEEDING_SOURCE_CHARS; ++i) {
@@ -359,16 +370,23 @@ const feeding_record_t *feeding_find_record(const feeding_data_t *data, uint64_t
     return NULL;
 }
 
-const feeding_record_t *feeding_latest_through(const feeding_data_t *data, uint32_t now)
+static const feeding_record_t *latest_through(const feeding_data_t *data, uint32_t now, uint32_t *next_record)
 {
     const feeding_record_t *latest = NULL;
     for (unsigned i = 0; i < data->count; ++i) {
         const feeding_record_t *record = feeding_record_at(data, i);
         if (record->stamp <= now && (!latest || record->stamp > latest->stamp)) {
             latest = record;
+        } else if (next_record && record->stamp > now && (!*next_record || record->stamp < *next_record)) {
+            *next_record = record->stamp;
         }
     }
     return latest;
+}
+
+const feeding_record_t *feeding_latest_through(const feeding_data_t *data, uint32_t now)
+{
+    return latest_through(data, now, NULL);
 }
 
 const feeding_record_t *feeding_latest(const feeding_data_t *data)
@@ -390,7 +408,7 @@ unsigned feeding_record_wait(const feeding_data_t *data, uint32_t stamp)
 
 bool feeding_append(feeding_data_t *data, feeding_record_t record)
 {
-    if (!feeding_record_valid(record)) {
+    if (data->count >= FEEDING_CAPACITY || !feeding_record_valid(record)) {
         return false;
     }
     if (record.id) {
@@ -407,9 +425,7 @@ bool feeding_append(feeding_data_t *data, feeding_record_t record)
     }
     data->records[data->head] = record;
     data->head = (data->head + 1) % FEEDING_CAPACITY;
-    if (data->count < FEEDING_CAPACITY) {
-        ++data->count;
-    }
+    ++data->count;
     return true;
 }
 
@@ -437,6 +453,18 @@ bool feeding_undo(feeding_data_t *data)
     data->records[data->head] = (feeding_record_t){0};
     --data->count;
     return true;
+}
+
+bool feeding_delete(feeding_data_t *data, unsigned index)
+{
+    if (index >= data->count) {
+        return false;
+    }
+    // Shift only the newer records toward the gap, then retire the old head.
+    for (unsigned i = index; i > 0; --i) {
+        data->records[record_slot(data, i)] = data->records[record_slot(data, i - 1)];
+    }
+    return feeding_undo(data);
 }
 
 void feeding_clear_records(feeding_data_t *data)
@@ -513,37 +541,79 @@ bool feeding_adjacent_day(const feeding_data_t *data, int day, int direction, in
     return true;
 }
 
-static int compare_record_time(const void *a, const void *b)
+static int compare_record_order(const void *a, const void *b)
 {
-    const feeding_record_t *left = *(const feeding_record_t *const *)a;
-    const feeding_record_t *right = *(const feeding_record_t *const *)b;
+    const feeding_record_order_t *left = a, *right = b;
     if (left->stamp != right->stamp) {
-        return left->stamp < right->stamp ? 1 : -1;
+        return left->stamp > right->stamp ? -1 : 1;
     }
-    return (left->id < right->id) - (left->id > right->id);
+    // Logical indices are newest-first even after ring wrap or import.
+    return (left->index > right->index) - (left->index < right->index);
 }
 
-unsigned feeding_day_records(const feeding_data_t *data, int day,
-                             const feeding_record_t *records[FEEDING_CAPACITY])
+static unsigned ordered_records(const feeding_data_t *data, uint32_t day, unsigned type,
+                                feeding_record_order_t order[FEEDING_CAPACITY])
 {
     unsigned count = 0;
     for (unsigned i = 0; i < data->count; ++i) {
         const feeding_record_t *record = feeding_record_at(data, i);
-        if ((int)(record->stamp / MOVEMENT_DAY) == day) {
-            records[count++] = record;
+        if ((day == UINT32_MAX || record->stamp / MOVEMENT_DAY == day) &&
+            (type == FEED_TYPE_COUNT || record->type == type)) {
+            order[count++] = (feeding_record_order_t){.stamp = record->stamp, .index = i};
         }
     }
-    qsort(records, count, sizeof(*records), compare_record_time);
+    qsort(order, count, sizeof(*order), compare_record_order);
     return count;
 }
 
-static uint32_t due_at(const feeding_data_t *data, uint32_t now)
+unsigned feeding_day_records(const feeding_data_t *data, int day, feeding_record_order_t order[FEEDING_CAPACITY])
+{
+    return day < 0 ? 0 : ordered_records(data, (uint32_t)day, FEED_TYPE_COUNT, order);
+}
+
+static unsigned same_type_ordinal(const feeding_data_t *data, const feeding_record_t *record,
+                                  unsigned index)
+{
+    uint32_t day = record->stamp / MOVEMENT_DAY;
+    unsigned ordinal = 1;
+    for (unsigned i = 0; i < data->count; ++i) {
+        const feeding_record_t *other = feeding_record_at(data, i);
+        if (other->type == record->type && other->stamp / MOVEMENT_DAY == day &&
+            (other->stamp < record->stamp || (other->stamp == record->stamp && i > index))) {
+            ++ordinal;
+        }
+    }
+    return ordinal;
+}
+
+feeding_record_page_t feeding_record_page(const feeding_data_t *data, uint32_t day,
+                                         unsigned type, unsigned page,
+                                         feeding_record_order_t order[FEEDING_CAPACITY])
+{
+    feeding_record_page_t result = {.total = ordered_records(data, day, type, order)};
+    if (!result.total) {
+        return result;
+    }
+    unsigned last_page = (result.total - 1) / FEEDING_WEB_PAGE_SIZE;
+    result.page = page > last_page ? last_page : page;
+    for (unsigned i = result.page * FEEDING_WEB_PAGE_SIZE;
+         i < result.total && result.count < FEEDING_WEB_PAGE_SIZE; ++i) {
+        unsigned index = order[i].index;
+        const feeding_record_t *record = feeding_record_at(data, index);
+        result.rows[result.count++] = (feeding_record_row_t){
+            .record = *record, .ordinal = same_type_ordinal(data, record, index),
+        };
+    }
+    return result;
+}
+
+static uint32_t due_at(const feeding_data_t *data, uint32_t now, uint32_t *next_record)
 {
     if (!data->settings.enabled) {
         return 0;
     }
     // Ignore entries shifted into the future by a backward clock correction.
-    const feeding_record_t *latest = feeding_latest_through(data, now);
+    const feeding_record_t *latest = latest_through(data, now, next_record);
     // The interval belongs to this feeding. An age transition affects the next entry.
     unsigned minutes = latest ? feeding_reminder_minutes(&data->settings, data->birth, true, latest->stamp) : 0;
     uint32_t due = latest ? (minutes ? latest->stamp + minutes * 60u : 0) : data->settings.first_at;
@@ -563,7 +633,8 @@ static bool already_settled(const feeding_data_t *data, uint32_t due)
 void feeding_alarm_rebase(feeding_alarm_t *alarm, const feeding_data_t *data,
                           bool clock_valid, uint32_t now)
 {
-    alarm->due = clock_valid ? due_at(data, now) : 0;
+    alarm->next_record = 0;
+    alarm->due = clock_valid ? due_at(data, now, &alarm->next_record) : 0;
     alarm->armed = alarm->due > now && !already_settled(data, alarm->due);
 }
 

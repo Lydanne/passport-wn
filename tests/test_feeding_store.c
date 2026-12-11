@@ -20,23 +20,32 @@ void esp_fill_random(void *buf, size_t len)
     seed += FEEDING_CAPACITY;
 }
 
-static void seed_previous_snapshot(void)
+static void seed_v01_snapshot(void)
 {
     uint8_t *raw = (uint8_t *)&flash_data;
     memset(raw, 0, sizeof(flash_data));
-    backup_write_u32(raw, 4);
-    backup_write_u32(raw + 4, 50000);
-    raw[16] = 6; // Former manual age.
-    raw[21] = 1;
-    raw[22] = 120; // Former usual milk amount.
-    raw[232] = 1;
+    backup_write_u32(raw, 3);
+    backup_write_u32(raw + 4, 100 * MOVEMENT_DAY + 50000);
+    backup_write_u32(raw + 8, 100 * MOVEMENT_DAY + 60000);
+    backup_write_u32(raw + 12, 155 | (1u << 16) | (48u << 24));
+    raw[17] = FEED_TYPE_LIQUID;
+    raw[19] = 1;
+    raw[20] = FEED_PATTERN_FORMULA;
+    raw[232] = 2; // The live slots cross the end of the old ring.
     raw[234] = 1;
+    raw[237] = 1;
+    raw[238] = 1;
     raw[240] = 101;
-    raw[242] = 60;
-    backup_write_u32(raw + 248, 2);
-    backup_write_u32(raw + 256, 200);
-    backup_write_u32(raw + 260, (FEED_TYPE_POWDER << 16) | 100);
-    backup_write_u32(raw + 264, 1);
+    raw[242] = 1;
+    raw[243] = FEED_INTERVAL_AUTO_FORMULA;
+    backup_write_u32(raw + 248, 3);
+    backup_write_u32(raw + 256, 100 * MOVEMENT_DAY + 401);
+    backup_write_u32(raw + 260, (FEED_TYPE_LIQUID << 16) | 100);
+    backup_write_u32(raw + 264, 2);
+    uint8_t *last_slot = raw + 256 + 16 * (FEEDING_CAPACITY - 1);
+    backup_write_u32(last_slot, 100 * MOVEMENT_DAY + 400);
+    backup_write_u32(last_slot + 4, (FEED_TYPE_LIQUID << 16) | 80);
+    backup_write_u32(last_slot + 8, 1);
     flash_size = 16640;
 }
 
@@ -150,20 +159,29 @@ int main(void)
     assert(data.plans[FEEDING_PREPARATION_SLOT].water_c == 70);
     assert(!data.plans[FEEDING_PREPARATION_SLOT].reference[0]);
 
-    // The first start replaces an old snapshot with the current empty format.
-    seed_previous_snapshot();
+    seed_v01_snapshot();
+    flash_data.version = 4;
+    assert(feeding_store_open(&data) == ESP_ERR_INVALID_STATE);
+    assert(flash_data.version == 4 && flash_size == 16640);
+    seed_v01_snapshot();
     fail_write = true;
-    assert(feeding_store_open(&data) == ESP_FAIL && flash_data.version == 4 && flash_size == 16640);
+    assert(feeding_store_open(&data) == ESP_FAIL && flash_data.version == 3 && flash_size == 16640);
     fail_write = false;
     assert(feeding_store_open(&data) == ESP_OK);
     assert(flash_data.version == FEEDING_VERSION && flash_size == sizeof(data));
-    assert(!data.count && !data.clock_seed && !data.birth.birth_day);
-    assert(!data.settings.default_ml && data.settings.birth_defaults_set && data.settings.enabled);
-    assert(data.settings.formula_type == FEED_TYPE_POWDER && !data.birth_guide_done);
+    assert(data.count == 2 && data.clock_seed == 100 * MOVEMENT_DAY + 50000);
+    assert(data.settings.enabled && data.settings.dark && data.settings.volume == 48);
+    assert(data.settings.interval_min == 155 && data.settings.first_at == 100 * MOVEMENT_DAY + 60000);
+    assert(data.settings.formula_type == FEED_TYPE_LIQUID && data.settings.pattern == FEED_PATTERN_FORMULA);
+    assert(data.birth_guide_done && data.birth.birth_day == 101 && !data.birth.birth_minute);
+    assert(data.birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA && data.record_silent && data.record_guard_disabled);
+    assert(feeding_record_at(&data, 0)->id == 2 && feeding_record_at(&data, 0)->ml == 100);
+    assert(feeding_record_at(&data, 1)->id == 1 && feeding_record_at(&data, 1)->ml == 80);
+    assert(!feeding_record_at(&data, 0)->flags && !feeding_record_at(&data, 0)->edited_at);
     assert(feeding_append(&data, (feeding_record_t){.stamp = 220, .ml = 90, .edited_at = 401}));
     assert(feeding_store_save(&data) == ESP_OK);
-    assert(feeding_store_open(&data) == ESP_OK && data.count == 1);
-    assert(feeding_record_at(&data, 0)->edited_at == 401);
+    assert(feeding_store_open(&data) == ESP_OK && data.count == 3);
+    assert(feeding_record_at(&data, 0)->edited_at == 401 && feeding_record_at(&data, 0)->id == 3);
 
     flash_data.version++;
     assert(feeding_store_open(&data) == ESP_ERR_INVALID_STATE);
@@ -176,7 +194,7 @@ int main(void)
 
     flash_size = 0;
     assert(feeding_store_open(&data) == ESP_OK);
-    for (unsigned i = 0; i <= FEEDING_CAPACITY; ++i) {
+    for (unsigned i = 0; i < FEEDING_CAPACITY; ++i) {
         assert(feeding_append(&data, (feeding_record_t){.stamp = 100 + i, .ml = 80}));
     }
     assert(feeding_store_save(&data) == ESP_OK);

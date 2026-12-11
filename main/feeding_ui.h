@@ -2,7 +2,7 @@
 
 #include "feeding_model.h"
 
-enum { FEED_UI_MAX_ROWS = 8, FEED_UI_ROWS_ON_SCREEN = 4 };
+enum { FEED_UI_MAX_ROWS = 8, FEED_UI_ROWS_ON_SCREEN = 6 };
 
 typedef enum {
     FEED_UI_HOME, FEED_UI_LIST, FEED_UI_WEEK, FEED_UI_HOURS, FEED_UI_REFERENCE,
@@ -30,7 +30,7 @@ typedef struct {
 typedef struct {
     feeding_ui_kind_t kind;
     const char *title, *subtitle, *subtitle_detail, *footer, *notice, *interval_hint;
-    bool attention, sound_failed, silent, clock_ready, dark;
+    bool attention, sound_failed, reminders_off, clock_ready, dark;
     feeding_alarm_prompt_t alarm_prompt;
     int battery;
     uint32_t now, latest, due;
@@ -43,8 +43,8 @@ typedef struct {
     unsigned page_number, page_count;
     bool editing;
     feeding_ui_row_t rows[FEED_UI_MAX_ROWS];
-    int week_end;
-    feeding_day_t week[7];
+    int week_end, week_last_day;
+    feeding_day_t week[MOVEMENT_WEEK_DAYS];
     feeding_hours_t hours;
     const feeding_plan_t *preparation;
     bool preparation_saved;

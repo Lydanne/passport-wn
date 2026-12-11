@@ -8,6 +8,7 @@ enum {
     FEEDING_VERSION_WITH_CONFIRMATION = 6,
     FEEDING_VERSION_WITH_PREPARATION_PRESETS = 7,
     FEEDING_CAPACITY = 1024,
+    FEEDING_WEB_PAGE_SIZE = 8,
     FEEDING_PLAN_SLOTS = 4,
     FEEDING_PREPARATION_SLOT = FEEDING_PLAN_SLOTS - 1,
     FEEDING_SOURCE_CHARS = 20,
@@ -53,6 +54,21 @@ typedef struct __attribute__((packed, aligned(4))) {
     uint64_t id;
     uint32_t edited_at; // Local timestamp plus one. Zero means no recorded manual edit.
 } feeding_record_t;
+
+typedef struct {
+    uint32_t stamp;
+    unsigned index;
+} feeding_record_order_t;
+
+typedef struct {
+    feeding_record_t record;
+    unsigned ordinal;
+} feeding_record_row_t;
+
+typedef struct {
+    unsigned page, total, count;
+    feeding_record_row_t rows[FEEDING_WEB_PAGE_SIZE];
+} feeding_record_page_t;
 
 typedef struct {
     uint32_t checked_on; // Local civil date at midnight.
@@ -130,7 +146,7 @@ typedef struct {
 } feeding_amount_range_t;
 
 typedef struct {
-    uint32_t due;
+    uint32_t due, next_record;
     bool armed;
 } feeding_alarm_t;
 
@@ -144,6 +160,7 @@ void feeding_apply_birth_defaults(feeding_settings_t *settings, uint16_t birth_d
 bool feeding_validate(const feeding_data_t *data);
 bool feeding_record_valid(feeding_record_t record);
 bool feeding_record_same_values(const feeding_record_t *a, const feeding_record_t *b);
+void feeding_record_confirm(feeding_record_t *record, uint8_t fields);
 bool feeding_plan_valid(const feeding_plan_t *plan);
 feeding_type_t feeding_record_type(const feeding_settings_t *settings);
 bool feeding_uses_powder(const feeding_settings_t *settings);
@@ -166,13 +183,18 @@ const feeding_record_t *feeding_latest_through(const feeding_data_t *data, uint3
 unsigned feeding_record_wait(const feeding_data_t *data, uint32_t stamp);
 bool feeding_append(feeding_data_t *data, feeding_record_t record);
 bool feeding_update(feeding_data_t *data, unsigned index, feeding_record_t record, uint32_t now);
+bool feeding_delete(feeding_data_t *data, unsigned index);
 bool feeding_undo(feeding_data_t *data);
 void feeding_clear_records(feeding_data_t *data);
 void feeding_week(const feeding_data_t *data, int end_day, feeding_day_t days[7]);
 feeding_hours_t feeding_hours(const feeding_data_t *data, int day);
 bool feeding_adjacent_day(const feeding_data_t *data, int day, int direction, int *result);
 unsigned feeding_day_records(const feeding_data_t *data, int day,
-                             const feeding_record_t *records[FEEDING_CAPACITY]);
+                             feeding_record_order_t order[FEEDING_CAPACITY]);
+// UINT32_MAX matches any day; FEED_TYPE_COUNT matches any feeding type.
+feeding_record_page_t feeding_record_page(const feeding_data_t *data, uint32_t day,
+                                         unsigned type, unsigned page,
+                                         feeding_record_order_t order[FEEDING_CAPACITY]);
 void feeding_alarm_rebase(feeding_alarm_t *alarm, const feeding_data_t *data,
                           bool clock_valid, uint32_t now);
 feeding_alarm_state_t feeding_alarm_check(const feeding_alarm_t *alarm, uint32_t now);

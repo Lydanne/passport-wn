@@ -1,6 +1,7 @@
 #include "feeding_backup.h"
 #include "feeding_sound.h"
 #include "feeding_store.h"
+#include "feeding_transfer.h"
 #include "feeding_ui.h"
 #include "movement_clock.h"
 #include "movement_idle.h"
@@ -16,6 +17,7 @@
 #include "bsp_display.h"
 #include "bsp_pins.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -27,14 +29,14 @@
 #endif
 
 typedef enum {
-    PAGE_HOME, PAGE_MENU, PAGE_WEEK, PAGE_HISTORY, PAGE_RECORD, PAGE_RETRY,
+    PAGE_HOME, PAGE_MENU, PAGE_WEEK, PAGE_TODAY, PAGE_HISTORY, PAGE_RECORD, PAGE_RETRY,
     PAGE_SETTINGS, PAGE_SETTINGS_GROUP, PAGE_CLOCK, PAGE_FIRST, PAGE_RECORD_TIME, PAGE_UNDO,
-    PAGE_REFERENCE, PAGE_PREPARATION, PAGE_TRANSFER, PAGE_IMPORT, PAGE_HOURS,
-    PAGE_BIRTH, PAGE_BIRTH_GUIDE, PAGE_BIRTH_CONFIRM, PAGE_CLEAR_RECORDS, PAGE_SETTINGS_EXIT, PAGE_IMPORT_REVIEW,
+    PAGE_REFERENCE, PAGE_PREPARATION, PAGE_TRANSFER, PAGE_HOURS,
+    PAGE_BIRTH, PAGE_BIRTH_GUIDE, PAGE_BIRTH_CONFIRM, PAGE_CLEAR_RECORDS, PAGE_EDIT_EXIT,
 } page_t;
 
 enum {
-    MENU_UNDO, MENU_REFERENCE, MENU_SETTINGS, MENU_ITEMS,
+    MENU_UNDO, MENU_REFERENCE, MENU_DATA, MENU_SETTINGS, MENU_ITEMS,
 };
 typedef enum {
     SETTINGS_FEEDING, SETTINGS_REMINDER, SETTINGS_DEVICE, SETTINGS_GROUP_COUNT,
@@ -43,17 +45,22 @@ typedef enum {
 enum {
     SET_BIRTH, SET_PATTERN, SET_FORMULA, SET_AMOUNT_MODE, SET_DEFAULT_ML, SET_SPECIAL, SET_PREPARATION,
     SET_ENABLED, SET_FIRST, SET_INTERVAL_MODE, SET_ACTIVE_INTERVAL, SET_FALLBACK, SET_INTERVAL, SET_VOLUME,
-    SET_CLOCK, SET_PHONE, SET_BACKUP, SET_THEME, SET_RECORD_SOUND, SET_RECORD_GUARD, SET_CLEAR_RECORDS,
+    SET_CLOCK, SET_THEME, SET_RECORD_SOUND, SET_RECORD_GUARD, SET_CLEAR_RECORDS, SET_SAVE,
     SET_ITEMS,
 };
 enum { PREP_WATER, PREP_BASIS, PREP_SAVE, PREP_CLEAR, PREP_ITEMS };
-enum { RECORD_TYPE, RECORD_AMOUNT, RECORD_TIME, RECORD_SAVE, RECORD_ITEMS };
+enum { RECORD_TYPE, RECORD_AMOUNT, RECORD_TIME, RECORD_CONFIRM, RECORD_SAVE, RECORD_ITEMS };
 enum { DATE_SAVE = MOVEMENT_CONFIRM_TIME, DATE_CLEAR, DATE_ITEMS = DATE_CLEAR };
+enum { CLOCK_AUTO, CLOCK_YEAR, CLOCK_SAVE = CLOCK_YEAR + DATE_SAVE, CLOCK_ITEMS };
 enum { BIRTH_GUIDE_EDIT, BIRTH_GUIDE_LATER, BIRTH_GUIDE_ITEMS };
 enum { BIRTH_CONFIRM_EDIT, BIRTH_CONFIRM_SAVE, BIRTH_CONFIRM_ITEMS };
 enum { CLEAR_CANCEL, CLEAR_CONFIRM, CLEAR_ITEMS };
-enum { SET_EXIT_SAVE, SET_EXIT_CONTINUE, SET_EXIT_DISCARD, SET_EXIT_ITEMS };
-enum { IMPORT_SAFE, IMPORT_ALL, IMPORT_REVIEW, IMPORT_CANCEL, IMPORT_ITEMS };
+enum { EDIT_EXIT_CONTINUE, EDIT_EXIT_SAVE, EDIT_EXIT_DISCARD, EDIT_EXIT_ITEMS };
+
+typedef struct {
+    page_t page;
+    unsigned focus;
+} page_position_t;
 
 typedef struct {
     bsp_btn_t button;
@@ -77,20 +84,26 @@ static uint8_t s_preparation_water_c, s_preparation_basis;
 static feeding_record_t s_record, s_new_record, s_alarm_record;
 static feeding_alarm_t s_alarm;
 static feeding_alarm_prompt_t s_alarm_prompt;
-static movement_clock_sample_t s_clock;
+static movement_clock_sample_t s_clock, s_clock_phone_sample;
 static movement_date_t s_date;
 static QueueHandle_t s_queue;
 static atomic_bool s_input_lost, s_refresh_pending;
 
 static bool s_storage, s_clock_ready, s_attention, s_editing, s_history_follow_today;
-static bool s_record_from_home, s_birth_from_guide;
+static bool s_record_from_home, s_record_confirm_values, s_birth_from_guide;
+static bool s_clock_phone_ready, s_clock_manual_changed, s_date_clear, s_preparation_clear;
 static unsigned s_focus, s_history_focus, s_clock_back_focus;
-static unsigned s_settings_resume, s_default_ml_draft;
+static unsigned s_default_ml_draft;
 static bool s_use_fixed_ml;
 static settings_group_t s_settings_group;
 static int s_history_day, s_week_day, s_hours_day;
-static page_t s_page, s_clock_back, s_history_back, s_settings_destination;
-static const feeding_record_t *s_day_records[FEEDING_CAPACITY];
+static page_t s_page, s_clock_back, s_history_back;
+static page_position_t s_birth_save_to;
+static struct {
+    page_position_t editor, destination;
+    bool editing;
+} s_editor_exit;
+static feeding_record_order_t s_record_order[FEEDING_CAPACITY];
 static uint32_t s_now, s_clock_seed;
 static unsigned s_alarm_interval;
 static int64_t s_notice_until, s_quick_fill_until, s_alarm_retry_at;
@@ -100,7 +113,7 @@ static char s_record_wait_notice[48];
 static int s_battery = -1;
 
 typedef enum {
-    TRANSFER_CANCEL, TRANSFER_SYNCED, TRANSFER_EXPORTED, TRANSFER_IMPORT, TRANSFER_EXPIRED, TRANSFER_FAILED,
+    TRANSFER_CANCEL, TRANSFER_SYNCED, TRANSFER_EXPIRED, TRANSFER_FAILED,
 } transfer_result_t;
 
 static bool s_phone_only, s_closing, s_transfer_synced, s_transfer_go_home;
@@ -108,11 +121,15 @@ static page_t s_transfer_back;
 static transfer_result_t s_close_result;
 static int64_t s_close_retry;
 static unsigned s_transfer_seconds;
-static uint8_t *s_export, *s_import;
+static uint8_t *s_import;
 static feeding_import_t s_import_report;
-static char s_ssid[MOVEMENT_TRANSFER_SSID_SIZE], s_wifi_password[PASSPORT_TRANSFER_PASSWORD_SIZE];
+static feeding_import_state_t s_import_state;
+static unsigned s_import_added;
+static uint32_t s_import_ticket, s_import_revision, s_record_revision;
+static char s_ssid[MOVEMENT_TRANSFER_SSID_SIZE];
 
-static void leave_settings(page_t destination, unsigned resume);
+static void request_editor_exit(page_position_t destination);
+static void finish_editor(page_t editor, page_position_t destination);
 
 static int wrap(int value, int step, int min, int max)
 {
@@ -159,6 +176,10 @@ static bool persist(void)
 {
     esp_err_t error = feeding_store_save(&s_write);
     if (error == ESP_OK) {
+        if (s_data.count != s_write.count || s_data.head != s_write.head ||
+            memcmp(s_data.records, s_write.records, sizeof(s_data.records))) {
+            ++s_record_revision;
+        }
         s_data = s_write;
         return true;
     }
@@ -209,7 +230,10 @@ static bool poll_alarm(int64_t at)
         return false;
     }
     bool interval_changed = false;
-    if (s_data.birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA && s_now >= next_birth_day(previous)) {
+    if (s_alarm.next_record && s_now >= s_alarm.next_record) {
+        rebase_alarm(at);
+        interval_changed = true;
+    } else if (s_data.birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA && s_now >= next_birth_day(previous)) {
         unsigned minutes = feeding_reminder_minutes(&s_data.settings, s_data.birth, true, s_now);
         interval_changed = s_alarm_interval != minutes;
         s_alarm_interval = minutes;
@@ -270,23 +294,234 @@ static void skip_birth_guide(bool home, int64_t now)
         notify("保存失败，可重试", now);
         return;
     }
-    if (home && s_clock_back == PAGE_SETTINGS_GROUP) {
-        leave_settings(PAGE_HOME, s_clock_back_focus);
+    if (home) {
+        finish_editor(PAGE_BIRTH_GUIDE, (page_position_t){PAGE_HOME, 0});
     } else {
-        go(home ? PAGE_HOME : s_clock_back, home ? 0 : s_clock_back_focus);
+        go(s_clock_back, s_clock_back_focus);
     }
 }
 
-static unsigned transfer_setting(void)
+static void release_import(feeding_import_state_t state)
 {
-    return s_phone_only ? SET_PHONE : SET_BACKUP;
+    free(s_import);
+    s_import = NULL;
+    s_import_state = state;
+}
+
+static feeding_import_preview_t import_preview(unsigned page)
+{
+    feeding_import_preview_t preview = {
+        .state = s_import_state, .report = s_import_report, .ticket = s_import_ticket, .added = s_import_added,
+    };
+    if (!s_import || !s_import_report.uncertain) {
+        return preview;
+    }
+    unsigned last_page = (s_import_report.uncertain - 1) / FEEDING_WEB_PAGE_SIZE;
+    preview.page = page > last_page ? last_page : page;
+    unsigned skip = preview.page * FEEDING_WEB_PAGE_SIZE;
+    for (unsigned i = 0; i < s_import_report.additions && preview.count < FEEDING_WEB_PAGE_SIZE; ++i) {
+        if (feeding_import_uncertain(&s_import_report, i)) {
+            if (skip) {
+                --skip;
+            } else {
+                preview.review[preview.count++] = feeding_backup_record(s_import, i);
+            }
+        }
+    }
+    return preview;
+}
+
+static feeding_web_result_t check_import(feeding_web_request_t *request)
+{
+    if (s_import) {
+        return FEED_WEB_PENDING;
+    }
+    s_import_state = FEED_IMPORT_IDLE;
+    s_import_added = 0;
+    if (!feeding_backup_prepare(&s_data, request->file, request->file_count, &s_import_report)) {
+        return FEED_WEB_FULL;
+    }
+    ++s_import_ticket;
+    if (!s_import_report.additions) {
+        s_import_state = FEED_IMPORT_UNCHANGED;
+        return FEED_WEB_OK;
+    }
+    s_import = request->file;
+    request->file = NULL;
+    s_import_revision = s_record_revision;
+    s_import_state = FEED_IMPORT_READY;
+    return FEED_WEB_OK;
+}
+
+static feeding_web_result_t act_on_import(const feeding_web_request_t *request, int64_t now)
+{
+    if (request->input.restore.ticket != s_import_ticket || !s_import) {
+        return FEED_WEB_STALE;
+    }
+    if (request->action == FEED_WEB_CANCEL) {
+        release_import(FEED_IMPORT_CANCELLED);
+        return FEED_WEB_OK;
+    }
+    if (s_import_revision != s_record_revision) {
+        release_import(FEED_IMPORT_IDLE);
+        return FEED_WEB_STALE;
+    }
+    unsigned added = s_import_report.additions;
+    if (!request->input.restore.include_uncertain) {
+        added -= s_import_report.uncertain;
+    }
+    if (added > FEEDING_CAPACITY - s_data.count) {
+        return FEED_WEB_FULL;
+    }
+    if (!added) {
+        return FEED_WEB_INVALID;
+    }
+    s_write = s_data;
+    for (unsigned i = 0; i < s_import_report.additions; ++i) {
+        if (!request->input.restore.include_uncertain && feeding_import_uncertain(&s_import_report, i)) {
+            continue;
+        }
+        if (!feeding_append(&s_write, feeding_backup_record(s_import, i))) {
+            return FEED_WEB_INVALID;
+        }
+    }
+    if (!persist()) {
+        return FEED_WEB_STORAGE;
+    }
+    s_import_added = added;
+    release_import(FEED_IMPORT_SAVED);
+    rebase_alarm(now);
+    return FEED_WEB_OK;
+}
+
+static feeding_web_result_t change_web_record(feeding_web_request_t *request, int64_t now)
+{
+    if (request->input.change.revision != s_record_revision) {
+        return FEED_WEB_STALE;
+    }
+    bool adding = request->action == FEED_WEB_ADD;
+    uint64_t id = request->input.change.id;
+    unsigned index = 0;
+    const feeding_record_t *current = adding ? NULL : feeding_find_record(&s_data, id, &index);
+    if (!adding && !current) {
+        return FEED_WEB_STALE;
+    }
+    bool change_schedule = true;
+    bool changed;
+    s_write = s_data;
+    if (request->action == FEED_WEB_DELETE) {
+        changed = feeding_delete(&s_write, index);
+    } else {
+        if (adding && s_data.count == FEEDING_CAPACITY) {
+            return FEED_WEB_FULL;
+        }
+        feeding_record_t record = current ? *current : (feeding_record_t){0};
+        uint8_t fields = request->input.change.fields;
+        uint8_t confirmed = 0;
+        if (fields & FEED_WEB_FIELD_TIME) {
+            record.stamp = request->input.change.stamp;
+        }
+        if (fields & FEED_WEB_FIELD_TYPE) {
+            record.type = request->input.change.type;
+            confirmed |= FEED_RECORD_TYPE_CONFIRMED;
+        }
+        if (fields & FEED_WEB_FIELD_ML) {
+            record.ml = request->input.change.ml;
+            confirmed |= FEED_RECORD_AMOUNT_CONFIRMED;
+        }
+        feeding_record_confirm(&record, confirmed);
+        if (current && feeding_record_same_values(current, &record) && current->flags == record.flags) {
+            request->output.change.id = id;
+            request->output.change.revision = s_record_revision;
+            return FEED_WEB_OK;
+        }
+        uint32_t stamp;
+        if (!clock_at(now, &stamp)) {
+            return FEED_WEB_CLOCK_REQUIRED;
+        }
+        if (adding && !(fields & FEED_WEB_FIELD_TIME)) {
+            record.stamp = stamp;
+        }
+        change_schedule = adding || record.stamp != current->stamp;
+        if (change_schedule && record.stamp > stamp) {
+            return FEED_WEB_FUTURE;
+        }
+        s_write.clock_seed = stamp;
+        changed = adding ? feeding_append(&s_write, record) : feeding_update(&s_write, index, record, stamp);
+    }
+    if (!changed) {
+        return FEED_WEB_INVALID;
+    }
+    if (!persist()) {
+        return FEED_WEB_STORAGE;
+    }
+    if (adding) {
+        id = feeding_record_at(&s_data, 0)->id;
+    }
+    if (change_schedule) {
+        rebase_alarm(now);
+    }
+    request->output.change.id = id;
+    request->output.change.revision = s_record_revision;
+    return FEED_WEB_OK;
+}
+
+static void handle_web_request(feeding_web_request_t *request, int64_t now)
+{
+    request->result = FEED_WEB_OK;
+    switch (request->action) {
+    case FEED_WEB_LIST:
+        request->output.list.records = feeding_record_page(&s_data, request->input.list.day,
+            request->input.list.type, request->input.list.page, s_record_order);
+        request->output.list.revision = s_record_revision;
+        request->output.list.now = 0;
+        request->output.list.clock_ready = clock_at(now, &request->output.list.now);
+        return;
+    case FEED_WEB_ADD:
+    case FEED_WEB_EDIT:
+    case FEED_WEB_DELETE:
+        request->result = change_web_record(request, now);
+        return;
+    case FEED_WEB_DOWNLOAD:
+        request->size = feeding_backup_size(&s_data);
+        request->file = malloc(request->size);
+        if (!request->file) {
+            request->result = FEED_WEB_MEMORY;
+        } else if (!feeding_backup_write(&s_data, request->file, request->size)) {
+            free(request->file);
+            request->file = NULL;
+            request->result = FEED_WEB_STORAGE;
+        }
+        return;
+    case FEED_WEB_CLOCK:
+        if (!apply_clock(request->input.clock, now)) {
+            request->result = FEED_WEB_STORAGE;
+        } else {
+            s_transfer_synced = true;
+        }
+        return;
+    case FEED_WEB_CHECK_BACKUP:
+        request->result = check_import(request);
+        break;
+    case FEED_WEB_CONFIRM:
+    case FEED_WEB_CANCEL:
+        request->result = act_on_import(request, now);
+        break;
+    case FEED_WEB_IMPORT_STATUS:
+        break;
+    }
+    if (request->result == FEED_WEB_OK) {
+        request->output.restore = import_preview(request->input.restore.page);
+    }
 }
 
 static void close_transfer(transfer_result_t result, int64_t now)
 {
-    void *upload = NULL;
-    unsigned count = 0;
-    esp_err_t error = passport_transfer_stop(result == TRANSFER_IMPORT ? &upload : NULL, &count);
+    if (!s_phone_only) {
+        feeding_transfer_service(true, handle_web_request, now);
+        release_import(FEED_IMPORT_IDLE);
+    }
+    esp_err_t error = passport_transfer_stop(NULL, NULL);
     if (error != ESP_OK) {
         ESP_LOGW(TAG, "Portal cleanup: %s", esp_err_to_name(error));
         s_closing = true;
@@ -296,47 +531,28 @@ static void close_transfer(transfer_result_t result, int64_t now)
     }
 
     s_closing = false;
-    free(s_export);
-    s_export = NULL;
-    s_wifi_password[0] = '\0';
-    if (s_transfer_go_home) {
-        if (s_transfer_back == PAGE_SETTINGS_GROUP) {
-            leave_settings(PAGE_HOME, transfer_setting());
-        } else {
-            go(PAGE_HOME, 0);
+    if (s_transfer_back == PAGE_CLOCK) {
+        go(PAGE_CLOCK, result == TRANSFER_SYNCED ? CLOCK_SAVE : CLOCK_AUTO);
+        if (s_transfer_go_home) {
+            request_editor_exit((page_position_t){PAGE_HOME, 0});
+        } else if (result == TRANSFER_EXPIRED) {
+            notify("自动校时已超时", now);
+        } else if (result == TRANSFER_FAILED) {
+            notify("自动校时失败，可重试", now);
         }
         return;
     }
-    unsigned focus = s_transfer_back == PAGE_SETTINGS_GROUP ? transfer_setting() : 0;
-    if (result == TRANSFER_SYNCED) {
-        finish_clock(s_transfer_back, focus, "手机时间已同步", now);
+    page_t destination = s_transfer_go_home ? PAGE_HOME : s_transfer_back;
+    unsigned focus = destination == PAGE_MENU ? MENU_DATA : 0;
+    if (result == TRANSFER_SYNCED || (!s_phone_only && s_transfer_synced)) {
+        finish_clock(destination, focus, "手机时间已同步", now);
         return;
     }
-    go(s_transfer_back, focus);
-    if (result == TRANSFER_IMPORT) {
-        if (!upload) {
-            notify("未收到备份文件", now);
-        } else if (!feeding_backup_prepare(&s_data, upload, count, &s_import_report)) {
-            notify("空间不足，未导入", now);
-        } else if (!s_import_report.additions) {
-            notify(s_import_report.changed ? "有差异，已保留本机" : "没有要新增的记录", now);
-        } else {
-            s_import = upload;
-            go(PAGE_IMPORT, s_import_report.additions == s_import_report.uncertain
-                                ? IMPORT_REVIEW : IMPORT_SAFE);
-            return;
-        }
-        free(upload);
-    } else if (result != TRANSFER_CANCEL) {
-        const char *message = "热点启动或保存失败";
-        switch (result) {
-        case TRANSFER_EXPORTED: message = "备份已发到浏览器"; break;
-        case TRANSFER_EXPIRED:
-            message = s_phone_only ? "中键手动校时" : "热点已超时关闭";
-            break;
-        default: break;
-        }
-        notify(message, now);
+    go(destination, focus);
+    if (result == TRANSFER_FAILED) {
+        notify("热点启动或保存失败", now);
+    } else if (result == TRANSFER_EXPIRED) {
+        notify("中键手动校时", now);
     }
 }
 
@@ -346,32 +562,23 @@ static void open_transfer(bool phone_only, page_t back, int64_t now)
         notify("本机存储不可用", now);
         return;
     }
-    size_t size = 0;
-    if (!phone_only) {
-        size = feeding_backup_size(&s_data);
-        s_export = malloc(size);
-        if (!s_export || !feeding_backup_write(&s_data, s_export, size)) {
-            free(s_export);
-            s_export = NULL;
-            notify("无法生成备份", now);
-            return;
-        }
-    }
-    const passport_transfer_options_t options = {
-        .page = feeding_transfer_page,
-        .ssid_prefix = phone_only ? "Passport-WN" : "WN-Backup",
-        .download_header = "attachment; filename=passport-wn.wnbak",
-        .backup = s_export, .backup_size = size,
-        .min_upload = FEED_BACKUP_HEADER, .max_upload = FEED_BACKUP_MAX,
-        .decode_upload = feeding_backup_read,
-    };
     s_phone_only = phone_only;
     s_transfer_synced = false;
     s_transfer_go_home = false;
     s_transfer_back = back;
-    s_transfer_seconds = phone_only ? 60 : 120;
+    s_transfer_seconds = phone_only ? 60 : 0;
     go(PAGE_TRANSFER, 0);
-    esp_err_t error = passport_transfer_start(&options, phone_only || !s_clock_ready, s_ssid, s_wifi_password);
+    esp_err_t error;
+    if (phone_only) {
+        const passport_transfer_options_t options = {.page = feeding_transfer_page, .ssid_prefix = "Passport-WN"};
+        error = passport_transfer_start(&options, true, s_ssid);
+    } else {
+        esp_fill_random(&s_record_revision, sizeof(s_record_revision));
+        s_import_ticket = s_record_revision;
+        s_import_report = (feeding_import_t){0};
+        s_import_added = 0;
+        error = feeding_transfer_start(!s_clock_ready, s_ssid);
+    }
     if (error != ESP_OK) {
         ESP_LOGW(TAG, "Portal startup: %s", esp_err_to_name(error));
         close_transfer(TRANSFER_FAILED, esp_timer_get_time());
@@ -390,66 +597,44 @@ static bool poll_transfer(int64_t now)
         close_transfer(s_close_result, now);
         return true;
     }
-    movement_clock_sample_t sample;
-    if (movement_transfer_take_clock(&sample) && apply_clock(sample, esp_timer_get_time())) {
-        s_transfer_synced = true;
-        ESP_LOGI(TAG, "Clock synchronized from phone");
-    }
     unsigned seconds;
     movement_transfer_event_t event = movement_transfer_poll(now, &seconds);
-    switch (event) {
-    case MOVEMENT_TRANSFER_EXPORTED: close_transfer(TRANSFER_EXPORTED, now); return true;
-    case MOVEMENT_TRANSFER_UPLOADED: close_transfer(TRANSFER_IMPORT, now); return true;
-    case MOVEMENT_TRANSFER_CLOCK_RECEIVED:
-        close_transfer(s_transfer_synced ? TRANSFER_SYNCED : TRANSFER_FAILED, now);
+    if (!s_phone_only) {
+        bool attention = s_attention;
+        feeding_transfer_service(false, handle_web_request, now);
+        return attention != s_attention;
+    }
+    movement_clock_sample_t sample;
+    if (movement_transfer_take_clock(&sample)) {
+        int64_t received = esp_timer_get_time();
+        if (s_transfer_back == PAGE_CLOCK) {
+            uint32_t stamp;
+            if (movement_clock_at(sample, received, &stamp)) {
+                s_clock_phone_sample = sample;
+                s_clock_phone_ready = true;
+                s_clock_manual_changed = false;
+                s_date = movement_date_decode(stamp);
+                s_transfer_synced = true;
+            }
+        } else if (apply_clock(sample, received)) {
+            s_transfer_synced = true;
+            ESP_LOGI(TAG, "Clock synchronized from phone");
+        }
+    }
+    if (event == MOVEMENT_TRANSFER_CLOCK_RECEIVED || event == MOVEMENT_TRANSFER_EXPIRED) {
+        close_transfer(s_transfer_synced ? TRANSFER_SYNCED :
+                       event == MOVEMENT_TRANSFER_EXPIRED ? TRANSFER_EXPIRED : TRANSFER_FAILED, now);
         return true;
-    case MOVEMENT_TRANSFER_EXPIRED: close_transfer(TRANSFER_EXPIRED, now); return true;
-    case MOVEMENT_TRANSFER_ACTIVE: {
-        bool changed = s_transfer_seconds != seconds;
-        s_transfer_seconds = seconds;
-        return changed;
     }
-    }
-    return false;
+    bool changed = s_transfer_seconds != seconds;
+    s_transfer_seconds = seconds;
+    return changed;
 }
 
 static void leave_transfer(bool home, int64_t now)
 {
     s_transfer_go_home = home;
     close_transfer(TRANSFER_CANCEL, now);
-}
-
-static void discard_import(void)
-{
-    free(s_import);
-    s_import = NULL;
-    s_import_report = (feeding_import_t){0};
-}
-
-static void confirm_import(bool include_uncertain, int64_t now)
-{
-    if (!include_uncertain && s_import_report.additions == s_import_report.uncertain) {
-        notify("没有可直接新增的记录", now);
-        return;
-    }
-    s_write = s_data;
-    for (unsigned i = 0; i < s_import_report.additions; ++i) {
-        if (!include_uncertain && feeding_import_uncertain(&s_import_report, i)) {
-            continue;
-        }
-        if (s_write.count == FEEDING_CAPACITY || !feeding_append(&s_write, feeding_backup_record(s_import, i))) {
-            notify("无法导入此备份", now);
-            return;
-        }
-    }
-    if (!persist()) {
-        notify("保存失败，可重试", now);
-        return;
-    }
-    discard_import();
-    rebase_alarm(now);
-    go(PAGE_SETTINGS_GROUP, SET_BACKUP);
-    notify("导入完成", now);
 }
 
 static void on_button(bsp_btn_t button, bsp_btn_ev_t event, void *context)
@@ -469,30 +654,42 @@ static void on_button(bsp_btn_t button, bsp_btn_ev_t event, void *context)
 
 static void open_date(page_t page, uint32_t stamp)
 {
-    go(page, MOVEMENT_YEAR);
+    go(page, page == PAGE_CLOCK ? CLOCK_AUTO : MOVEMENT_YEAR);
     s_date = movement_date_decode(stamp);
     s_date.second = 0;
+    s_date_clear = false;
 }
 
 static void open_clock(page_t back)
 {
     s_clock_back = back;
     s_clock_back_focus = back == PAGE_RECORD || back == PAGE_SETTINGS_GROUP ? s_focus : 0;
+    s_clock_phone_ready = false;
+    s_clock_manual_changed = false;
     open_date(PAGE_CLOCK, s_clock_ready ? s_now : s_clock_seed);
+}
+
+static int today_day(void)
+{
+    return s_clock_ready ? (int)(s_now / MOVEMENT_DAY) : -1;
 }
 
 static int history_end(void)
 {
     const feeding_record_t *latest = feeding_latest(&s_data);
     int latest_day = latest ? (int)(latest->stamp / MOVEMENT_DAY) : -1;
-    int today = s_clock_ready ? (int)(s_now / MOVEMENT_DAY) : -1;
+    int today = today_day();
     return today > latest_day ? today : latest_day;
 }
 
-static int oldest_history_day(int end)
+typedef struct {
+    int end, first, last, selected;
+    unsigned page, pages;
+} week_selection_t;
+
+static int oldest_week_day(int anchor)
 {
-    int anchor = s_clock_ready ? (int)(s_now / MOVEMENT_DAY) : end;
-    int oldest = anchor < 6 ? 0 : anchor - 6;
+    int oldest = anchor < MOVEMENT_WEEK_DAYS - 1 ? 0 : anchor - (MOVEMENT_WEEK_DAYS - 1);
     for (unsigned i = 0; i < s_data.count; ++i) {
         int day = feeding_record_at(&s_data, i)->stamp / MOVEMENT_DAY;
         if (day < oldest) {
@@ -502,17 +699,45 @@ static int oldest_history_day(int end)
     return oldest;
 }
 
-static int today_day(void)
+static int week_end_for(int anchor, int day)
 {
-    return s_clock_ready ? (int)(s_now / MOVEMENT_DAY) : -1;
+    int elapsed = anchor - day;
+    // Round down even when a clock correction leaves a record after today.
+    int weeks = (elapsed < 0 ? elapsed - (MOVEMENT_WEEK_DAYS - 1) : elapsed) / MOVEMENT_WEEK_DAYS;
+    return anchor - weeks * MOVEMENT_WEEK_DAYS;
 }
 
-static void open_history(bool from_home)
+static week_selection_t week_selection(int step)
+{
+    int latest = history_end();
+    if (latest < 0) {
+        return (week_selection_t){.end = -1};
+    }
+    int anchor = s_clock_ready ? today_day() : latest;
+    int first_end = week_end_for(anchor, oldest_week_day(anchor));
+    int last_end = week_end_for(anchor, latest);
+    int first_day = first_end < MOVEMENT_WEEK_DAYS - 1 ? 0 : first_end - (MOVEMENT_WEEK_DAYS - 1);
+    int selected = adjust(s_week_day, 0, first_day, latest);
+    int current_end = week_end_for(anchor, selected);
+    int end = adjust(current_end, step * MOVEMENT_WEEK_DAYS, first_end, last_end);
+    int first = end < MOVEMENT_WEEK_DAYS - 1 ? 0 : end - (MOVEMENT_WEEK_DAYS - 1);
+    int last = end < latest ? end : latest;
+    return (week_selection_t){
+        .end = end,
+        .first = first,
+        .last = last,
+        .selected = adjust(selected, end - current_end, first, last),
+        .page = (last_end - end) / MOVEMENT_WEEK_DAYS + 1,
+        .pages = (last_end - first_end) / MOVEMENT_WEEK_DAYS + 1,
+    };
+}
+
+static void open_history(page_t source)
 {
     go(PAGE_HISTORY, 0);
-    s_history_back = from_home ? PAGE_HOME : PAGE_HOURS;
-    s_history_follow_today = from_home;
-    s_history_day = from_home ? today_day() : s_hours_day;
+    s_history_back = source;
+    s_history_follow_today = source == PAGE_TODAY;
+    s_history_day = s_history_follow_today ? today_day() : s_hours_day;
     s_history_focus = 0;
 }
 
@@ -526,7 +751,38 @@ static void open_record(const feeding_record_t *record, bool from_home)
 {
     s_record = *record;
     s_record_from_home = from_home;
+    s_record_confirm_values = false;
     go(PAGE_RECORD, RECORD_TYPE);
+}
+
+static feeding_record_t record_for_save(const feeding_record_t *saved, bool confirm_values)
+{
+    feeding_record_t record = s_record;
+    uint8_t confirmed = 0;
+    if (confirm_values || record.type != saved->type) {
+        confirmed |= FEED_RECORD_TYPE_CONFIRMED;
+    }
+    if (confirm_values || record.ml != saved->ml) {
+        confirmed |= FEED_RECORD_AMOUNT_CONFIRMED;
+    }
+    feeding_record_confirm(&record, confirmed);
+    return record;
+}
+
+static bool record_has_pending_values(const feeding_record_t *record)
+{
+    return (record->type != FEED_TYPE_UNKNOWN && !(record->flags & FEED_RECORD_TYPE_CONFIRMED)) ||
+           (record->ml && !(record->flags & FEED_RECORD_AMOUNT_CONFIRMED));
+}
+
+static bool record_changed(void)
+{
+    const feeding_record_t *saved = feeding_find_record(&s_data, s_record.id, NULL);
+    if (!saved) {
+        return false;
+    }
+    feeding_record_t draft = record_for_save(saved, s_record_confirm_values);
+    return !feeding_record_same_values(saved, &draft) || saved->flags != draft.flags;
 }
 
 static void return_from_record(void)
@@ -542,12 +798,12 @@ static void return_from_record(void)
             s_history_focus = 0;
         }
     }
-    unsigned count = feeding_day_records(&s_data, s_history_day, s_day_records);
+    unsigned count = feeding_day_records(&s_data, s_history_day, s_record_order);
     if (s_history_focus >= count) {
         s_history_focus = count ? count - 1 : 0;
     }
     for (unsigned i = 0; i < count; ++i) {
-        if (s_day_records[i]->id == s_record.id) {
+        if (feeding_record_at(&s_data, s_record_order[i].index)->id == s_record.id) {
             s_history_focus = i;
             break;
         }
@@ -555,18 +811,52 @@ static void return_from_record(void)
     go(PAGE_HISTORY, s_history_focus);
 }
 
-static void save_record(bool append, int64_t at)
+static void save_record_edit(page_position_t destination, uint32_t stamp, int64_t at)
 {
-    bool from_alarm = append && s_alarm_prompt != FEED_ALARM_PROMPT_NONE;
-    const feeding_record_t *record = from_alarm ? &s_alarm_record : append ? &s_new_record : &s_record;
-    unsigned index = 0;
-    const feeding_record_t *old = append ? NULL : feeding_find_record(&s_data, s_record.id, &index);
-    if (!append && !old) {
+    unsigned index;
+    const feeding_record_t *saved = feeding_find_record(&s_data, s_record.id, &index);
+    if (!saved) {
         notify("无法找到原记录", at);
         return;
     }
-    if (old && feeding_record_same_values(old, &s_record) && old->flags == s_record.flags) {
-        return_from_record();
+    feeding_record_t record = record_for_save(saved, s_record_confirm_values);
+    record.stamp = stamp;
+    if (feeding_record_same_values(saved, &record) && saved->flags == record.flags) {
+        finish_editor(PAGE_RECORD, destination);
+        return;
+    }
+    uint32_t current;
+    if (!clock_at(at, &current)) {
+        go(PAGE_RECORD, RECORD_SAVE);
+        open_clock(PAGE_RECORD);
+        notify("校时后返回保存", at);
+        return;
+    }
+    bool changes_schedule = saved->stamp != record.stamp;
+    if (changes_schedule && record.stamp > current) {
+        notify("核对设备和记录时间", at);
+        return;
+    }
+    s_write = s_data;
+    s_write.clock_seed = current;
+    if (!feeding_update(&s_write, index, record, current) || !persist()) {
+        notify("保存失败，可重试", at);
+        return;
+    }
+    if (changes_schedule) {
+        rebase_alarm(at);
+    }
+    finish_editor(PAGE_RECORD, destination);
+    notify("已更新记录", at);
+}
+
+static void save_new_record(int64_t at)
+{
+    bool from_alarm = s_alarm_prompt != FEED_ALARM_PROMPT_NONE;
+    const feeding_record_t *record = from_alarm ? &s_alarm_record : &s_new_record;
+    if (s_data.count == FEEDING_CAPACITY) {
+        s_alarm_prompt = FEED_ALARM_PROMPT_NONE;
+        notify("记录已满，请先删除", at);
         return;
     }
     uint32_t current;
@@ -579,60 +869,48 @@ static void save_record(bool append, int64_t at)
         }
         return;
     }
-    bool changes_schedule = append || old->stamp != record->stamp;
-    if (changes_schedule && record->stamp > current) {
+    if (record->stamp > current) {
         notify("核对设备和记录时间", at);
         return;
     }
-    if (append) {
-        unsigned wait = feeding_record_wait(&s_data, record->stamp);
-        if (wait) {
-            if (s_page == PAGE_HOME && !from_alarm) {
-                notify("本次未记", at);
-            } else {
-                snprintf(s_record_wait_notice, sizeof(s_record_wait_notice), "本次未记 · 请等 %u 秒", wait);
-                notify(s_record_wait_notice, at);
-            }
-            if (!s_data.record_silent) {
-                feeding_sound_blocked();
-            }
-            return;
+    unsigned wait = feeding_record_wait(&s_data, record->stamp);
+    if (wait) {
+        if (s_page == PAGE_HOME && !from_alarm) {
+            notify("本次未记", at);
+        } else {
+            snprintf(s_record_wait_notice, sizeof(s_record_wait_notice), "本次未记 · 请等 %u 秒", wait);
+            notify(s_record_wait_notice, at);
         }
+        if (!s_data.record_silent) {
+            feeding_sound_blocked();
+        }
+        return;
     }
     s_write = s_data;
     s_write.clock_seed = current;
-    bool changed = append ? feeding_append(&s_write, *record)
-                          : feeding_update(&s_write, index, *record, current);
-    if (!changed || !persist()) {
+    if (!feeding_append(&s_write, *record) || !persist()) {
         if (from_alarm) {
             s_alarm_prompt = FEED_ALARM_PROMPT_RETRY;
-        } else if (append && s_page == PAGE_HOME) {
+        } else if (s_page == PAGE_HOME) {
             go(PAGE_RETRY, 0);
         }
         notify("保存失败，可重试", at);
         return;
     }
-    if (changes_schedule) {
-        rebase_alarm(at);
-    }
-    if (append) {
-        if (from_alarm) {
-            s_alarm_prompt = FEED_ALARM_PROMPT_NONE;
-        } else {
-            go(PAGE_HOME, 0);
-            s_quick_fill_id = feeding_record_at(&s_data, 0)->id;
-            s_quick_fill_until = at + 8000000;
-        }
-        notify("已记一笔", at);
-        if (!from_alarm) {
-            s_notice_until = s_quick_fill_until;
-        }
-        if (!s_data.record_silent) {
-            feeding_sound_saved();
-        }
+    rebase_alarm(at);
+    if (from_alarm) {
+        s_alarm_prompt = FEED_ALARM_PROMPT_NONE;
     } else {
-        return_from_record();
-        notify("已更新记录", at);
+        go(PAGE_HOME, 0);
+        s_quick_fill_id = feeding_record_at(&s_data, 0)->id;
+        s_quick_fill_until = at + 8000000;
+    }
+    notify(from_alarm ? "已记一笔" : "已记一笔 · 短按下键看明细", at);
+    if (!from_alarm) {
+        s_notice_until = s_quick_fill_until;
+    }
+    if (!s_data.record_silent) {
+        feeding_sound_saved();
     }
 }
 
@@ -659,23 +937,24 @@ static void record_now(int64_t input_at, int64_t now)
         .ml = feeding_record_default_ml(&s_data.settings, age),
         .flags = FEED_RECORD_DEFAULTS,
     };
-    save_record(true, now);
+    save_new_record(now);
 }
 
 static void home_action(bsp_btn_t button, bool held, int64_t input_at, int64_t now)
 {
-    if (button == BSP_BTN_UP && held) {
-        open_transfer(true, PAGE_HOME, now);
-    } else if (button == BSP_BTN_UP) {
-        s_week_day = s_clock_ready ? (int)(s_now / MOVEMENT_DAY) : history_end();
-        go(PAGE_WEEK, 0);
+    if (button == BSP_BTN_UP) {
+        if (held) {
+            s_week_day = s_clock_ready ? today_day() : history_end();
+            go(PAGE_WEEK, 0);
+        }
     } else if (button == BSP_BTN_DOWN) {
-        const feeding_record_t *quick = input_at < s_quick_fill_until
-            ? feeding_find_record(&s_data, s_quick_fill_id, NULL) : NULL;
-        if (quick) {
-            open_record(quick, true);
-        } else {
-            open_history(true);
+        if (held) {
+            go(PAGE_TODAY, 0);
+        } else if (s_quick_fill_id && input_at < s_quick_fill_until) {
+            const feeding_record_t *quick = feeding_find_record(&s_data, s_quick_fill_id, NULL);
+            if (quick) {
+                open_record(quick, true);
+            }
         }
     } else if (held) {
         go(PAGE_MENU, 0);
@@ -696,6 +975,9 @@ static void menu_action(int64_t now)
         } else {
             notify("暂无记录", now);
         }
+        break;
+    case MENU_DATA:
+        open_transfer(false, PAGE_MENU, now);
         break;
     case MENU_SETTINGS:
         go(PAGE_SETTINGS, SETTINGS_FEEDING);
@@ -745,7 +1027,7 @@ static unsigned settings_fields(unsigned fields[SET_ITEMS])
         SET_ENABLED, SET_INTERVAL_MODE, SET_ACTIVE_INTERVAL, SET_FALLBACK, SET_INTERVAL, SET_FIRST, SET_VOLUME,
     };
     static const unsigned device[] = {
-        SET_CLOCK, SET_PHONE, SET_BACKUP, SET_THEME, SET_RECORD_SOUND, SET_RECORD_GUARD, SET_CLEAR_RECORDS,
+        SET_CLOCK, SET_THEME, SET_RECORD_SOUND, SET_RECORD_GUARD, SET_CLEAR_RECORDS,
     };
     static const struct {
         const unsigned *fields;
@@ -762,6 +1044,7 @@ static unsigned settings_fields(unsigned fields[SET_ITEMS])
             fields[count++] = field;
         }
     }
+    fields[count++] = SET_SAVE;
     return count;
 }
 
@@ -784,24 +1067,94 @@ static bool settings_changed(void)
            s_record_guard_disabled != !!s_data.record_guard_disabled;
 }
 
-static void finish_settings(page_t destination)
+static bool is_settings_editor(page_t page)
 {
-    go(destination, destination == PAGE_SETTINGS ? s_settings_group : 0);
+    return page == PAGE_SETTINGS_GROUP || page == PAGE_BIRTH || page == PAGE_FIRST ||
+           page == PAGE_PREPARATION || page == PAGE_CLOCK;
 }
 
-static void leave_settings(page_t destination, unsigned resume)
+static unsigned settings_parent_field(page_t editor)
 {
-    if (settings_changed()) {
-        s_settings_destination = destination;
-        s_settings_resume = resume;
-        go(PAGE_SETTINGS_EXIT, SET_EXIT_SAVE);
-    } else {
-        finish_settings(destination);
+    switch (editor) {
+    case PAGE_BIRTH_CONFIRM:
+    case PAGE_BIRTH:
+        if (!s_birth_from_guide) {
+            return SET_BIRTH;
+        }
+        // The guide can also be reached after the first calibration from Settings.
+        return s_clock_back == PAGE_SETTINGS_GROUP ? s_clock_back_focus : SET_ITEMS;
+    case PAGE_BIRTH_GUIDE:
+    case PAGE_CLOCK:
+        return s_clock_back == PAGE_SETTINGS_GROUP ? s_clock_back_focus : SET_ITEMS;
+    case PAGE_FIRST: return s_data.count ? SET_ENABLED : SET_FIRST;
+    case PAGE_PREPARATION: return SET_PREPARATION;
+    case PAGE_CLEAR_RECORDS: return SET_CLEAR_RECORDS;
+    default: return SET_ITEMS;
     }
 }
 
-static void save_settings(page_t destination, int64_t at)
+static page_position_t editor_parent(page_t editor)
 {
+    if (editor == PAGE_SETTINGS_GROUP) {
+        return (page_position_t){PAGE_SETTINGS, s_settings_group};
+    }
+    if (editor == PAGE_BIRTH && s_birth_from_guide) {
+        return (page_position_t){PAGE_BIRTH_GUIDE, BIRTH_GUIDE_EDIT};
+    }
+    if (editor == PAGE_CLOCK) {
+        return (page_position_t){s_clock_back, s_clock_back_focus};
+    }
+    return (page_position_t){PAGE_SETTINGS_GROUP, settings_parent_field(editor)};
+}
+
+static void request_editor_exit(page_position_t destination)
+{
+    s_editor_exit.editor = (page_position_t){s_page, s_focus};
+    s_editor_exit.destination = destination;
+    s_editor_exit.editing = s_editing;
+    go(PAGE_EDIT_EXIT, EDIT_EXIT_CONTINUE);
+}
+
+static void resume_editor(void)
+{
+    go(s_editor_exit.editor.page, s_editor_exit.editor.focus);
+    s_editing = s_editor_exit.editing;
+}
+
+static bool confirm_parent_exit(page_t editor)
+{
+    unsigned parent = settings_parent_field(editor);
+    if (parent != SET_ITEMS && settings_changed()) {
+        // A subpage saves its own value. A pending parent draft needs its own decision.
+        go(PAGE_SETTINGS_GROUP, parent);
+    } else if ((editor == PAGE_CLOCK || editor == PAGE_BIRTH_GUIDE ||
+                (editor == PAGE_BIRTH && s_birth_from_guide)) && s_clock_back == PAGE_RECORD && record_changed()) {
+        go(PAGE_RECORD, s_clock_back_focus);
+    } else {
+        return false;
+    }
+    request_editor_exit((page_position_t){PAGE_HOME, 0});
+    return true;
+}
+
+static void finish_editor(page_t editor, page_position_t destination)
+{
+    if (destination.page == PAGE_HOME && confirm_parent_exit(editor)) {
+        return;
+    }
+    if (destination.page == PAGE_HISTORY && (editor == PAGE_RECORD || editor == PAGE_RECORD_TIME)) {
+        return_from_record();
+        return;
+    }
+    go(destination.page, destination.focus);
+}
+
+static void save_settings(page_position_t destination, int64_t at)
+{
+    if (!settings_changed()) {
+        finish_editor(PAGE_SETTINGS_GROUP, destination);
+        return;
+    }
     if (s_use_fixed_ml && !s_settings.default_ml) {
         go(PAGE_SETTINGS_GROUP, SET_DEFAULT_ML);
         notify("请填写固定奶量", at);
@@ -809,7 +1162,7 @@ static void save_settings(page_t destination, int64_t at)
     }
     uint32_t now;
     if (s_settings.enabled && !s_data.count && s_settings.first_at &&
-        s_settings.first_at != s_data.settings.first_at &&
+        (s_settings.first_at != s_data.settings.first_at || !s_data.settings.enabled) &&
         (!clock_at(at, &now) || s_settings.first_at <= now)) {
         go(PAGE_SETTINGS_GROUP, SET_FIRST);
         notify("提醒时间须晚于现在", at);
@@ -825,7 +1178,7 @@ static void save_settings(page_t destination, int64_t at)
         return;
     }
     rebase_alarm(at);
-    finish_settings(destination);
+    finish_editor(PAGE_SETTINGS_GROUP, destination);
     notify("设置已保存", at);
 }
 
@@ -889,26 +1242,34 @@ static void adjust_settings(int direction, int step)
     }
 }
 
-static void save_date(bool clear, int64_t at)
+static void save_birth(page_position_t destination, int64_t at)
 {
     uint32_t stamp = 0;
-    if (!clear && !movement_date_encode(s_date, &stamp)) {
+    if (!s_date_clear && !movement_date_encode(s_date, &stamp)) {
         notify("日期时间无效", at);
         return;
     }
-    if (s_page == PAGE_BIRTH || s_page == PAGE_BIRTH_CONFIRM) {
-        if (!clear && s_clock_ready && stamp > s_now) {
-            notify("出生时间不能晚于现在", at);
-            return;
-        }
-        if (!clear && s_page == PAGE_BIRTH) {
-            go(PAGE_BIRTH_CONFIRM, BIRTH_CONFIRM_EDIT);
-            return;
-        }
+    uint32_t current;
+    if (!s_date_clear && clock_at(at, &current) && stamp > current) {
+        notify("出生时间不能晚于现在", at);
+        return;
+    }
+    if (destination.page == PAGE_BIRTH_GUIDE) {
+        destination = (page_position_t){s_clock_back, s_clock_back_focus};
+    }
+    if (!s_date_clear && s_page != PAGE_BIRTH_CONFIRM) {
+        s_birth_save_to = destination;
+        go(PAGE_BIRTH_CONFIRM, BIRTH_CONFIRM_EDIT);
+        return;
+    }
+    uint16_t day = s_date_clear ? 0 : stamp / MOVEMENT_DAY + 1;
+    uint16_t minute = s_date_clear ? 0 : stamp % MOVEMENT_DAY / 60 + 1;
+    if (day != s_data.birth.birth_day || minute != s_data.birth.birth_minute ||
+        (day && !s_data.birth_guide_done)) {
         s_write = s_data;
-        s_write.birth.birth_day = clear ? 0 : stamp / MOVEMENT_DAY + 1;
-        s_write.birth.birth_minute = clear ? 0 : stamp % MOVEMENT_DAY / 60 + 1;
-        if (!clear) {
+        s_write.birth.birth_day = day;
+        s_write.birth.birth_minute = minute;
+        if (day) {
             s_write.birth_guide_done = 1;
         }
         feeding_apply_birth_defaults(&s_write.settings, s_write.birth.birth_day);
@@ -920,47 +1281,89 @@ static void save_date(bool clear, int64_t at)
         s_birth.birth_minute = s_data.birth.birth_minute;
         feeding_apply_birth_defaults(&s_settings, s_birth.birth_day);
         rebase_alarm(at);
-        go(s_birth_from_guide ? s_clock_back : PAGE_SETTINGS_GROUP,
-           s_birth_from_guide ? s_clock_back_focus : SET_BIRTH);
-        notify(clear ? "出生时间已清除" : "出生时间已保存", at);
-        return;
     }
-    if (s_page == PAGE_RECORD_TIME) {
-        if (!s_clock_ready || stamp > s_now) {
-            notify("记录时间必须已发生", at);
-            return;
-        }
-        if (stamp / 60 != s_record.stamp / 60) {
-            s_record.stamp = stamp;
-        }
-        go(PAGE_RECORD, RECORD_TIME);
-        return;
-    }
-    if (s_page == PAGE_CLOCK) {
-        if (!apply_clock((movement_clock_sample_t){.stamp = stamp, .started_at_us = at}, at)) {
-            notify("保存失败，可重试", at);
-            return;
-        }
-        const feeding_record_t *latest = feeding_latest(&s_data);
-        const char *message = latest && latest->stamp > stamp ? "请核对历史记录时间" : "时间已确认";
-        finish_clock(s_clock_back, s_clock_back_focus, message, at);
-        return;
-    }
+    finish_editor(PAGE_BIRTH, destination);
+    notify(s_date_clear ? "出生时间已清除" : "出生时间已保存", at);
+}
 
+static bool record_time_value(uint32_t *stamp)
+{
+    if (!movement_date_encode(s_date, stamp)) {
+        return false;
+    }
+    if (*stamp / 60 == s_record.stamp / 60) {
+        *stamp = s_record.stamp;
+    }
+    return true;
+}
+
+static void save_record_time(page_position_t destination, int64_t at)
+{
+    uint32_t stamp, current;
+    if (!record_time_value(&stamp) || (stamp != s_record.stamp && (!clock_at(at, &current) || stamp > current))) {
+        notify("记录时间必须已发生", at);
+        return;
+    }
+    if (destination.page == PAGE_RECORD) {
+        s_record.stamp = stamp;
+        go(PAGE_RECORD, RECORD_TIME);
+    } else {
+        save_record_edit(destination, stamp, at);
+    }
+}
+
+static void save_clock(page_position_t destination, int64_t at)
+{
+    if (!s_clock_phone_ready && !s_clock_manual_changed && s_clock_ready) {
+        finish_editor(PAGE_CLOCK, destination);
+        return;
+    }
+    movement_clock_sample_t sample = {.started_at_us = at};
+    uint32_t stamp;
+    if (s_clock_phone_ready) {
+        sample = s_clock_phone_sample;
+    } else if (!movement_date_encode(s_date, &sample.stamp)) {
+        notify("日期时间无效", at);
+        return;
+    }
+    if (!movement_clock_at(sample, at, &stamp) || !apply_clock(sample, at)) {
+        notify("保存失败，可重试", at);
+        return;
+    }
+    const feeding_record_t *latest = feeding_latest(&s_data);
+    const char *message = latest && latest->stamp > stamp ? "请核对历史记录时间"
+                         : s_clock_phone_ready ? "手机时间已同步" : "时间已确认";
+    if (destination.page == PAGE_HOME && confirm_parent_exit(PAGE_CLOCK)) {
+        notify(message, at);
+    } else {
+        finish_clock(destination.page, destination.focus, message, at);
+    }
+}
+
+static void save_first_reminder(page_position_t destination, int64_t at)
+{
     if (s_data.count) {
         go(PAGE_SETTINGS_GROUP, SET_ENABLED);
         notify("已有喂奶记录", at);
         return;
     }
-    if (!clear && (!s_clock_ready || stamp <= s_now)) {
+    uint32_t stamp = 0, current;
+    if (!s_date_clear && (!movement_date_encode(s_date, &stamp) || !clock_at(at, &current) || stamp <= current)) {
         notify("提醒时间须晚于现在", at);
         return;
     }
-    s_settings.first_at = stamp;
-    go(PAGE_SETTINGS_GROUP, SET_FIRST);
-    if (settings_changed()) {
-        notify("保存提醒设置后生效", at);
+    if (s_data.settings.first_at != stamp) {
+        s_write = s_data;
+        s_write.settings.first_at = stamp;
+        if (!persist()) {
+            notify("保存失败，可重试", at);
+            return;
+        }
+        rebase_alarm(at);
     }
+    s_settings.first_at = stamp;
+    finish_editor(PAGE_FIRST, destination);
+    notify("设置已保存", at);
 }
 
 static const feeding_plan_t *saved_preparation(void)
@@ -974,12 +1377,20 @@ static void open_preparation(void)
     const feeding_plan_t *saved = saved_preparation();
     s_preparation_water_c = saved ? saved->water_c : 0;
     s_preparation_basis = saved ? saved->basis : FEED_BASIS_NONE;
+    s_preparation_clear = false;
     go(PAGE_PREPARATION, PREP_WATER);
 }
 
-static void save_preparation(bool clear, int64_t at)
+static void save_preparation(page_position_t destination, int64_t at)
 {
-    if (!clear && !s_preparation_water_c) {
+    const feeding_plan_t *saved = saved_preparation();
+    if ((s_preparation_clear && !saved) || (!s_preparation_clear &&
+        (saved ? saved->water_c == s_preparation_water_c && saved->basis == s_preparation_basis
+               : !s_preparation_water_c && !s_preparation_basis))) {
+        finish_editor(PAGE_PREPARATION, destination);
+        return;
+    }
+    if (!s_preparation_clear && !s_preparation_water_c) {
         go(PAGE_PREPARATION, PREP_WATER);
         notify("请填写冲调用水温度", at);
         return;
@@ -987,15 +1398,29 @@ static void save_preparation(bool clear, int64_t at)
 
     // Save only this field. The parent settings page may still contain unrelated edits.
     s_write = s_data;
-    s_write.preparation_configured = !clear;
-    s_write.plans[FEEDING_PREPARATION_SLOT] = clear ? (feeding_plan_t){0}
+    s_write.preparation_configured = !s_preparation_clear;
+    s_write.plans[FEEDING_PREPARATION_SLOT] = s_preparation_clear ? (feeding_plan_t){0}
         : feeding_preparation_for_save(s_preparation_water_c, s_preparation_basis);
     if (!persist()) {
         notify("保存失败，可重试", at);
         return;
     }
-    go(PAGE_SETTINGS_GROUP, SET_PREPARATION);
-    notify(clear ? "温度已清除" : "温度已保存", at);
+    finish_editor(PAGE_PREPARATION, destination);
+    notify(s_preparation_clear ? "温度已清除" : "设置已保存", at);
+}
+
+static void save_editor(page_t editor, page_position_t destination, int64_t at)
+{
+    switch (editor) {
+    case PAGE_SETTINGS_GROUP: save_settings(destination, at); break;
+    case PAGE_BIRTH: save_birth(destination, at); break;
+    case PAGE_FIRST: save_first_reminder(destination, at); break;
+    case PAGE_CLOCK: save_clock(destination, at); break;
+    case PAGE_PREPARATION: save_preparation(destination, at); break;
+    case PAGE_RECORD: save_record_edit(destination, s_record.stamp, at); break;
+    case PAGE_RECORD_TIME: save_record_time(destination, at); break;
+    default: break;
+    }
 }
 
 static unsigned rows_on_page(void)
@@ -1003,17 +1428,15 @@ static unsigned rows_on_page(void)
     switch (s_page) {
     case PAGE_MENU: return MENU_ITEMS;
     case PAGE_SETTINGS: return SETTINGS_GROUP_COUNT;
-    case PAGE_SETTINGS_EXIT: return SET_EXIT_ITEMS;
+    case PAGE_EDIT_EXIT: return EDIT_EXIT_ITEMS;
     case PAGE_CLEAR_RECORDS: return CLEAR_ITEMS;
-    case PAGE_CLOCK:
+    case PAGE_CLOCK: return CLOCK_ITEMS;
     case PAGE_RECORD_TIME: return DATE_ITEMS;
     case PAGE_FIRST: return DATE_ITEMS + 1;
     case PAGE_BIRTH: return s_birth_from_guide ? DATE_ITEMS : DATE_ITEMS + 1;
     case PAGE_BIRTH_GUIDE: return BIRTH_GUIDE_ITEMS;
     case PAGE_BIRTH_CONFIRM: return BIRTH_CONFIRM_ITEMS;
     case PAGE_RECORD: return RECORD_ITEMS;
-    case PAGE_IMPORT: return s_import_report.uncertain ? IMPORT_ITEMS : 2;
-    case PAGE_IMPORT_REVIEW: return s_import_report.uncertain;
     case PAGE_RETRY:
     case PAGE_UNDO: return 1;
     case PAGE_PREPARATION: return saved_preparation() ? PREP_ITEMS : PREP_CLEAR;
@@ -1021,11 +1444,32 @@ static unsigned rows_on_page(void)
     }
 }
 
+static page_position_t record_parent(void)
+{
+    return (page_position_t){s_record_from_home ? PAGE_HOME : PAGE_HISTORY, 0};
+}
+
+static void leave_record_editor(page_position_t destination)
+{
+    uint32_t stamp;
+    bool time_changed = s_page == PAGE_RECORD_TIME && (!record_time_value(&stamp) || stamp != s_record.stamp);
+    if (time_changed || (destination.page != PAGE_RECORD && record_changed())) {
+        request_editor_exit(destination);
+    } else {
+        finish_editor(s_page, destination);
+    }
+}
+
 static void back(int64_t now)
 {
+    if (is_settings_editor(s_page)) {
+        request_editor_exit(editor_parent(s_page));
+        return;
+    }
     switch (s_page) {
     case PAGE_MENU:
     case PAGE_WEEK:
+    case PAGE_TODAY:
     case PAGE_RETRY:
         go(PAGE_HOME, 0);
         break;
@@ -1039,29 +1483,16 @@ static void back(int64_t now)
         s_week_day = s_hours_day;
         go(PAGE_WEEK, 0);
         break;
-    case PAGE_RECORD: return_from_record(); break;
+    case PAGE_RECORD: leave_record_editor(record_parent()); break;
     case PAGE_SETTINGS: go(PAGE_MENU, MENU_SETTINGS); break;
-    case PAGE_SETTINGS_GROUP: leave_settings(PAGE_SETTINGS, s_focus); break;
-    case PAGE_SETTINGS_EXIT: go(PAGE_SETTINGS_GROUP, s_settings_resume); break;
-    case PAGE_BIRTH:
-        if (s_birth_from_guide) {
-            go(PAGE_BIRTH_GUIDE, BIRTH_GUIDE_EDIT);
-        } else {
-            go(PAGE_SETTINGS_GROUP, SET_BIRTH);
-        }
-        break;
+    case PAGE_EDIT_EXIT: resume_editor(); break;
     case PAGE_BIRTH_GUIDE: skip_birth_guide(false, now); break;
     case PAGE_BIRTH_CONFIRM: go(PAGE_BIRTH, DATE_SAVE); break;
     case PAGE_CLEAR_RECORDS: go(PAGE_SETTINGS_GROUP, SET_CLEAR_RECORDS); break;
-    case PAGE_CLOCK: go(s_clock_back, s_clock_back_focus); break;
-    case PAGE_FIRST: go(PAGE_SETTINGS_GROUP, s_data.count ? SET_ENABLED : SET_FIRST); break;
-    case PAGE_RECORD_TIME: go(PAGE_RECORD, RECORD_TIME); break;
+    case PAGE_RECORD_TIME: leave_record_editor((page_position_t){PAGE_RECORD, RECORD_TIME}); break;
     case PAGE_UNDO: go(PAGE_MENU, MENU_UNDO); break;
     case PAGE_REFERENCE: go(PAGE_MENU, MENU_REFERENCE); break;
-    case PAGE_PREPARATION: go(PAGE_SETTINGS_GROUP, SET_PREPARATION); break;
     case PAGE_TRANSFER: leave_transfer(false, now); break;
-    case PAGE_IMPORT: discard_import(); go(PAGE_SETTINGS_GROUP, SET_BACKUP); break;
-    case PAGE_IMPORT_REVIEW: go(PAGE_IMPORT, IMPORT_REVIEW); break;
     default: break;
     }
 }
@@ -1073,45 +1504,30 @@ static void return_home(int64_t now)
         leave_transfer(true, now);
         return;
     }
-    if (s_page == PAGE_BIRTH_GUIDE || ((s_page == PAGE_BIRTH || s_page == PAGE_BIRTH_CONFIRM) && s_birth_from_guide)) {
+    if (s_page == PAGE_BIRTH_GUIDE) {
         skip_birth_guide(true, now);
         return;
     }
-    unsigned resume;
-    switch (s_page) {
-    case PAGE_SETTINGS_GROUP: resume = s_focus; break;
-    case PAGE_BIRTH:
-    case PAGE_BIRTH_CONFIRM: resume = SET_BIRTH; break;
-    case PAGE_FIRST: resume = s_data.count ? SET_ENABLED : SET_FIRST; break;
-    case PAGE_CLEAR_RECORDS: resume = SET_CLEAR_RECORDS; break;
-    case PAGE_PREPARATION: resume = SET_PREPARATION; break;
-    case PAGE_CLOCK:
-        if (s_clock_back != PAGE_SETTINGS_GROUP) {
-            go(PAGE_HOME, 0);
-            return;
-        }
-        resume = s_clock_back_focus;
-        break;
-    case PAGE_IMPORT:
-    case PAGE_IMPORT_REVIEW:
-        discard_import();
-        resume = SET_BACKUP;
-        break;
-    case PAGE_SETTINGS_EXIT:
-        s_settings_destination = PAGE_HOME;
-        return;
-    default:
-        go(PAGE_HOME, 0);
-        return;
+    const page_position_t home = {PAGE_HOME, 0};
+    if (s_page == PAGE_BIRTH_CONFIRM) {
+        go(PAGE_BIRTH, DATE_SAVE);
     }
-    leave_settings(PAGE_HOME, resume);
+    if (is_settings_editor(s_page)) {
+        request_editor_exit(home);
+    } else if (s_page == PAGE_RECORD || s_page == PAGE_RECORD_TIME) {
+        leave_record_editor(home);
+    } else if (s_page == PAGE_EDIT_EXIT) {
+        s_editor_exit.destination = home;
+    } else {
+        finish_editor(s_page, home);
+    }
 }
 
 static void history_action(bsp_btn_t button, bool held, int64_t now)
 {
     if (s_history_day < 0) {
         if (button == BSP_BTN_OK) {
-            open_clock(PAGE_HOME);
+            open_clock(s_history_back);
         }
         return;
     }
@@ -1129,20 +1545,20 @@ static void history_action(bsp_btn_t button, bool held, int64_t now)
         }
         if (found) {
             s_history_day = day;
-            s_history_follow_today = s_history_back == PAGE_HOME && day == today;
+            s_history_follow_today = s_history_back == PAGE_TODAY && day == today;
             s_focus = 0;
         } else {
             notify(direction < 0 ? "没有更早记录" : "没有更新记录", now);
         }
         return;
     }
-    unsigned count = feeding_day_records(&s_data, s_history_day, s_day_records);
+    unsigned count = feeding_day_records(&s_data, s_history_day, s_record_order);
     if (button != BSP_BTN_OK) {
         int direction = button == BSP_BTN_UP ? -1 : 1;
         s_focus = count ? adjust(s_focus, direction, 0, count - 1) : 0;
     } else if (s_focus < count) {
         s_history_focus = s_focus;
-        open_record(s_day_records[s_focus], false);
+        open_record(feeding_record_at(&s_data, s_record_order[s_focus].index), false);
     } else {
         notify("当日暂无记录", now);
     }
@@ -1156,9 +1572,17 @@ static void step_field(int direction, bool held)
         adjust_settings(direction, step);
         break;
     case PAGE_CLOCK:
-    case PAGE_FIRST:
+        s_clock_phone_ready = false;
+        s_clock_manual_changed = true;
+        s_date.second = 0;
+        movement_date_adjust(&s_date, (movement_date_field_t)(s_focus - CLOCK_YEAR), step);
+        break;
     case PAGE_RECORD_TIME:
+        movement_date_adjust(&s_date, (movement_date_field_t)s_focus, step);
+        break;
+    case PAGE_FIRST:
     case PAGE_BIRTH:
+        s_date_clear = false;
         movement_date_adjust(&s_date, (movement_date_field_t)s_focus, step);
         break;
     case PAGE_RECORD:
@@ -1169,6 +1593,7 @@ static void step_field(int direction, bool held)
         }
         break;
     case PAGE_PREPARATION:
+        s_preparation_clear = false;
         if (s_focus == PREP_WATER) {
             s_preparation_water_c = adjust(s_preparation_water_c, step, 0, 99);
         } else {
@@ -1193,29 +1618,22 @@ static void choose_field(int64_t now)
     case PAGE_MENU:
         menu_action(now);
         return;
-    case PAGE_IMPORT:
-        if (s_focus == IMPORT_SAFE) {
-            confirm_import(false, now);
-        } else if (!s_import_report.uncertain || s_focus == IMPORT_CANCEL) {
-            discard_import();
-            go(PAGE_SETTINGS_GROUP, SET_BACKUP);
-        } else if (s_focus == IMPORT_ALL) {
-            confirm_import(true, now);
+    case PAGE_EDIT_EXIT:
+        if (s_focus == EDIT_EXIT_SAVE) {
+            save_editor(s_editor_exit.editor.page, s_editor_exit.destination, now);
+        } else if (s_focus == EDIT_EXIT_DISCARD) {
+            if (s_editor_exit.editor.page == PAGE_BIRTH && s_birth_from_guide &&
+                s_editor_exit.destination.page == PAGE_HOME) {
+                skip_birth_guide(true, now);
+            } else {
+                finish_editor(s_editor_exit.editor.page, s_editor_exit.destination);
+            }
         } else {
-            go(PAGE_IMPORT_REVIEW, 0);
-        }
-        return;
-    case PAGE_SETTINGS_EXIT:
-        if (s_focus == SET_EXIT_SAVE) {
-            save_settings(s_settings_destination, now);
-        } else if (s_focus == SET_EXIT_DISCARD) {
-            finish_settings(s_settings_destination);
-        } else {
-            go(PAGE_SETTINGS_GROUP, s_settings_resume);
+            resume_editor();
         }
         return;
     case PAGE_RETRY:
-        save_record(true, now);
+        save_new_record(now);
         return;
     case PAGE_UNDO:
         s_write = s_data;
@@ -1247,12 +1665,16 @@ static void choose_field(int64_t now)
         return;
     case PAGE_BIRTH_CONFIRM:
         if (s_focus == BIRTH_CONFIRM_SAVE) {
-            save_date(false, now);
+            save_birth(s_birth_save_to, now);
         } else {
             back(now);
         }
         return;
     case PAGE_SETTINGS_GROUP:
+        if (s_focus == SET_SAVE) {
+            save_settings(editor_parent(s_page), now);
+            return;
+        }
         if (s_focus == SET_FIRST && s_data.count) {
             s_focus = SET_ENABLED;
         }
@@ -1274,10 +1696,6 @@ static void choose_field(int64_t now)
         }
         if (s_focus == SET_CLOCK) {
             open_clock(PAGE_SETTINGS_GROUP);
-            return;
-        }
-        if (s_focus == SET_PHONE || s_focus == SET_BACKUP) {
-            open_transfer(s_focus == SET_PHONE, PAGE_SETTINGS_GROUP, now);
             return;
         }
         if (s_focus == SET_PREPARATION) {
@@ -1306,12 +1724,31 @@ static void choose_field(int64_t now)
             return;
         }
         break;
-    case PAGE_BIRTH:
     case PAGE_CLOCK:
+        if (s_focus == CLOCK_AUTO) {
+            open_transfer(true, PAGE_CLOCK, now);
+            return;
+        }
+        if (s_focus == CLOCK_SAVE) {
+            save_clock(editor_parent(s_page), now);
+            return;
+        }
+        break;
+    case PAGE_BIRTH:
     case PAGE_FIRST:
+        if (s_focus == DATE_CLEAR) {
+            s_date_clear = !s_date_clear;
+            go(s_page, DATE_SAVE);
+            return;
+        }
+        if (s_focus == DATE_SAVE) {
+            save_editor(s_page, editor_parent(s_page), now);
+            return;
+        }
+        break;
     case PAGE_RECORD_TIME:
-        if (s_focus >= DATE_SAVE) {
-            save_date(s_focus == DATE_CLEAR, now);
+        if (s_focus == DATE_SAVE) {
+            save_record_time((page_position_t){PAGE_RECORD, RECORD_TIME}, now);
             return;
         }
         break;
@@ -1326,24 +1763,26 @@ static void choose_field(int64_t now)
             return;
         }
         if (s_focus == RECORD_SAVE) {
-            s_record.flags &= ~(FEED_RECORD_TYPE_CONFIRMED | FEED_RECORD_AMOUNT_CONFIRMED);
-            if (s_record.type != FEED_TYPE_UNKNOWN) {
-                s_record.flags |= FEED_RECORD_TYPE_CONFIRMED;
+            save_record_edit(record_parent(), s_record.stamp, now);
+            return;
+        }
+        if (s_focus == RECORD_CONFIRM) {
+            const feeding_record_t *saved = feeding_find_record(&s_data, s_record.id, NULL);
+            if (saved) {
+                feeding_record_t draft = record_for_save(saved, false);
+                s_record_confirm_values = record_has_pending_values(&draft) && !s_record_confirm_values;
             }
-            if (s_record.ml) {
-                s_record.flags |= FEED_RECORD_AMOUNT_CONFIRMED;
-            }
-            save_record(false, now);
             return;
         }
         break;
     case PAGE_PREPARATION:
-        if (s_focus == PREP_SAVE || s_focus == PREP_CLEAR) {
-            save_preparation(s_focus == PREP_CLEAR, now);
+        if (s_focus == PREP_CLEAR) {
+            s_preparation_clear = !s_preparation_clear;
+            go(PAGE_PREPARATION, PREP_SAVE);
             return;
         }
-        if (s_editing) {
-            go(PAGE_PREPARATION, PREP_SAVE);
+        if (s_focus == PREP_SAVE) {
+            save_preparation(editor_parent(s_page), now);
             return;
         }
         break;
@@ -1372,23 +1811,27 @@ static void apply_action(input_t input, bool held, int64_t now)
             page_t destination = s_transfer_back;
             close_transfer(TRANSFER_CANCEL, now);
             if (!s_closing) {
-                open_clock(destination);
+                if (destination == PAGE_CLOCK) {
+                    go(PAGE_CLOCK, CLOCK_YEAR);
+                } else {
+                    open_clock(destination);
+                    s_focus = CLOCK_YEAR;
+                }
             }
         }
         return;
     }
     if (s_page == PAGE_WEEK) {
-        int end = history_end();
-        if (end < 0) {
+        int direction = input.button == BSP_BTN_UP ? -1 : 1;
+        week_selection_t week = week_selection(held ? direction : 0);
+        if (week.end < 0) {
             if (input.button == BSP_BTN_OK) {
                 open_clock(PAGE_HOME);
             }
         } else if (input.button == BSP_BTN_OK) {
-            s_week_day = adjust(s_week_day, 0, oldest_history_day(end), end);
-            open_hours(s_week_day);
+            open_hours(week.selected);
         } else {
-            int direction = input.button == BSP_BTN_UP ? -1 : 1;
-            s_week_day = adjust(s_week_day, direction * (held ? 7 : 1), oldest_history_day(end), end);
+            s_week_day = held ? week.selected : adjust(week.selected, direction, week.first, week.last);
         }
         return;
     }
@@ -1403,10 +1846,20 @@ static void apply_action(input_t input, bool held, int64_t now)
     }
     if (s_page == PAGE_HOURS) {
         if (input.button == BSP_BTN_OK) {
-            open_history(false);
+            open_history(PAGE_HOURS);
         } else {
             int direction = input.button == BSP_BTN_UP ? -1 : 1;
             feeding_adjacent_day(&s_data, s_hours_day, direction, &s_hours_day);
+        }
+        return;
+    }
+    if (s_page == PAGE_TODAY) {
+        if (input.button == BSP_BTN_OK && s_storage) {
+            if (s_clock_ready) {
+                open_history(PAGE_TODAY);
+            } else {
+                open_clock(PAGE_TODAY);
+            }
         }
         return;
     }
@@ -1445,9 +1898,15 @@ static bool handle_input_event(input_state_t *keys, movement_idle_t *idle, input
         keys->press_page[input.button] = s_page;
     }
     bool center = input.button == BSP_BTN_OK;
-    bool home_hold = center && s_page != PAGE_HOME && !s_attention;
+    bool data_management = s_page == PAGE_TRANSFER && !s_phone_only;
+    bool home_hold = center && s_page != PAGE_HOME && (!s_attention || data_management);
     movement_key_action_t action = movement_idle_key(idle, input.button, input.event, input.at, home_hold);
     if (s_attention) {
+        if (data_management && center && input.event == MOVEMENT_KEY_PRESS) {
+            // Silence the reminder while keeping this gesture eligible to close the hotspot.
+            acknowledge();
+            return true;
+        }
         if (!center || (input.event != MOVEMENT_KEY_PRESS && action == MOVEMENT_KEY_NONE)) {
             return false;
         }
@@ -1475,7 +1934,7 @@ static bool handle_input_event(input_state_t *keys, movement_idle_t *idle, input
         if (!center || action != MOVEMENT_KEY_SHORT_ACTION) {
             s_alarm_prompt = FEED_ALARM_PROMPT_NONE;
         } else if (s_alarm_prompt == FEED_ALARM_PROMPT_RETRY) {
-            save_record(true, now);
+            save_new_record(now);
         } else {
             record_now(input.at, now);
         }
@@ -1556,7 +2015,7 @@ static const char *feeding_pattern_name(unsigned pattern)
     return names[pattern];
 }
 
-static const char *const settings_group_titles[] = {"宝宝与记录", "提醒", "设备与数据"};
+static const char *const settings_group_titles[] = {"宝宝与记录", "喂奶提醒", "设备与数据"};
 
 static void view_settings_groups(feeding_view_t *view)
 {
@@ -1569,10 +2028,10 @@ static void view_settings(feeding_view_t *view)
     static const char *const names[SET_ITEMS] = {
         [SET_BIRTH] = "出生时间", [SET_PATTERN] = "常用喂养方式", [SET_FORMULA] = "配方产品",
         [SET_AMOUNT_MODE] = "奶量带入", [SET_DEFAULT_ML] = "固定奶量", [SET_SPECIAL] = "特殊喂养",
-        [SET_PREPARATION] = "奶粉冲调", [SET_ENABLED] = "喂奶提醒", [SET_FIRST] = "第一次提醒",
+        [SET_PREPARATION] = "奶粉冲调", [SET_ENABLED] = "提醒开关", [SET_FIRST] = "第一次提醒",
         [SET_INTERVAL_MODE] = "提醒模式", [SET_ACTIVE_INTERVAL] = "下一笔", [SET_FALLBACK] = "无按龄间隔",
-        [SET_INTERVAL] = "固定间隔", [SET_VOLUME] = "响铃音量", [SET_CLOCK] = "手动校时",
-        [SET_PHONE] = "手机对时", [SET_BACKUP] = "记录备份", [SET_THEME] = "主题",
+        [SET_INTERVAL] = "固定间隔", [SET_VOLUME] = "响铃音量", [SET_CLOCK] = "设备校时",
+        [SET_THEME] = "主题", [SET_SAVE] = "保存设置",
         [SET_RECORD_SOUND] = "记录提示音", [SET_RECORD_GUARD] = "防误记录", [SET_CLEAR_RECORDS] = "清空记录",
     };
     static const char *const modes[] = {"固定间隔", "待重选", "按龄"};
@@ -1582,11 +2041,11 @@ static void view_settings(feeding_view_t *view)
     unsigned minutes = feeding_interval_minutes(&s_settings, s_birth, s_clock_ready, s_now);
     feeding_age_t age = feeding_birth_age(s_birth, s_clock_ready, s_now);
     view->title = settings_group_titles[s_settings_group];
+    if (!view->editing) {
+        view->footer = "中键 选择   长按 退出";
+    }
     if (settings_changed()) {
         view->subtitle = "修改待保存";
-        if (!view->editing) {
-            view->footer = "长按中键 保存或返回";
-        }
     }
     if (s_settings_group == SETTINGS_REMINDER) {
         if (automatic && (s_focus == SET_INTERVAL_MODE || s_focus == SET_ACTIVE_INTERVAL)) {
@@ -1691,21 +2150,33 @@ static void view_settings(feeding_view_t *view)
 
 static void view_date(feeding_view_t *view, const char *title, const char *subtitle)
 {
-    const char *action = s_page == PAGE_BIRTH ? "核对出生时间"
-                         : s_page == PAGE_FIRST ? "使用这个时间" : "确认时间";
+    bool clock = s_page == PAGE_CLOCK;
+    unsigned first = clock ? CLOCK_YEAR : 0;
+    unsigned save = first + DATE_SAVE;
     const char *const rows[] = {
-        "年份", "月份", "日期", "小时", "分钟", action,
-        s_page == PAGE_BIRTH ? "清除出生时间" : "清除第一次提醒",
+        "自动校时", "年份", "月份", "日期", "小时", "分钟",
+        s_page == PAGE_RECORD_TIME ? "确认时间" : "保存设置",
+        s_date_clear ? "取消清除" : s_page == PAGE_BIRTH ? "清除出生时间" : "清除第一次提醒",
     };
     view->title = title;
     view->subtitle = subtitle;
-    row_names(view, rows, rows_on_page());
+    if (!view->editing && is_settings_editor(s_page)) {
+        view->footer = "中键 选择   长按 退出";
+    }
+    row_names(view, clock ? rows : rows + CLOCK_YEAR, rows_on_page());
+    if (clock) {
+        value_text(view, CLOCK_AUTO, "手机对时");
+    }
     const int values[] = {s_date.year, s_date.month, s_date.day, s_date.hour, s_date.minute};
     for (unsigned i = 0; i < DATE_SAVE; ++i) {
-        snprintf(view->rows[i].value, sizeof(view->rows[i].value), i ? "%02d" : "%04d", values[i]);
+        snprintf(view->rows[first + i].value, sizeof(view->rows[0].value), i ? "%02d" : "%04d", values[i]);
     }
-    snprintf(view->rows[DATE_SAVE].value, sizeof(view->rows[0].value), "%02d/%02d %02d:%02d",
-             s_date.month, s_date.day, s_date.hour, s_date.minute);
+    if (s_date_clear) {
+        value_text(view, save, "待保存清除");
+    } else {
+        snprintf(view->rows[save].value, sizeof(view->rows[0].value), "%02d/%02d %02d:%02d",
+                 s_date.month, s_date.day, s_date.hour, s_date.minute);
+    }
 }
 
 static const char *record_source(uint8_t flags, uint8_t confirmed)
@@ -1715,7 +2186,7 @@ static const char *record_source(uint8_t flags, uint8_t confirmed)
 
 static void view_record(feeding_view_t *view, char subtitle[48])
 {
-    static const char *const rows[] = {"方式", "喝入量", "喂奶时间", "确认并保存"};
+    static const char *const rows[] = {"方式", "喝入量", "喂奶时间", "确认方式和奶量", "保存记录"};
     view->title = "喂奶明细";
     if (s_record.edited_at) {
         movement_date_t edited = movement_date_decode(s_record.edited_at - 1);
@@ -1727,6 +2198,15 @@ static void view_record(feeding_view_t *view, char subtitle[48])
     value_text(view, RECORD_TYPE, feeding_ui_type(s_record.type));
     value_amount(view, RECORD_AMOUNT, s_record.ml);
     feeding_ui_time(view->rows[RECORD_TIME].value, sizeof(view->rows[0].value), s_record.stamp, true);
+    const feeding_record_t *saved = feeding_find_record(&s_data, s_record.id, NULL);
+    if (!saved || (!s_record.type && !s_record.ml)) {
+        value_text(view, RECORD_CONFIRM, "未填写");
+    } else {
+        feeding_record_t draft = record_for_save(saved, false);
+        const char *confirmation = record_has_pending_values(&draft) ?
+            (s_record_confirm_values ? "本次确认" : "待确认") : draft.flags == saved->flags ? "已确认" : "待保存";
+        value_text(view, RECORD_CONFIRM, confirmation);
+    }
 }
 
 enum { ROW_TIME_BYTES = 12 };
@@ -1742,13 +2222,15 @@ static void view_history(feeding_view_t *view, char date_title[32], char summary
     }
     if (s_history_day != today_day()) {
         movement_date_t date = movement_date_decode((uint32_t)s_history_day * MOVEMENT_DAY);
-        snprintf(date_title, 32, "%02d/%02d 明细", date.month, date.day);
+        snprintf(date_title, 32, "%02d/%02d 记录", date.month, date.day);
         view->title = date_title;
     }
     feeding_day_t days[7];
     feeding_week(&s_data, s_history_day, days);
     feeding_day_t stats = days[6];
-    if (stats.confirmed_ml) {
+    if (!stats.count) {
+        snprintf(summary, 48, "当日暂无记录");
+    } else if (stats.confirmed_ml) {
         snprintf(summary, 48, "%u 次 · 已确认 %u mL", stats.count, stats.confirmed_ml);
         if (stats.pending_ml) {
             snprintf(detail, 48, "待确认 %u mL", stats.pending_ml);
@@ -1761,12 +2243,14 @@ static void view_history(feeding_view_t *view, char date_title[32], char summary
     }
     view->subtitle = summary;
     view->footer = stats.count ? "长按上下换日 · 中键明细" : "长按上下键切换记录日期";
-    unsigned record_count = feeding_day_records(&s_data, s_history_day, s_day_records);
-    view_list_pages(view, s_focus, record_count);
-    unsigned start = (view->page_number - 1) * FEED_UI_ROWS_ON_SCREEN;
+    unsigned record_count = feeding_day_records(&s_data, s_history_day, s_record_order);
+    if (record_count > FEED_UI_ROWS_ON_SCREEN) {
+        view_list_pages(view, s_focus, record_count);
+    }
+    unsigned start = s_focus / FEED_UI_ROWS_ON_SCREEN * FEED_UI_ROWS_ON_SCREEN;
     view->focus = s_focus - start;
     for (unsigned row = 0; row < FEED_UI_ROWS_ON_SCREEN && start + row < record_count; ++row) {
-        const feeding_record_t *record = s_day_records[start + row];
+        const feeding_record_t *record = feeding_record_at(&s_data, s_record_order[start + row].index);
         bool has_type = record->type != FEED_TYPE_UNKNOWN;
         feeding_ui_time(times[row], sizeof(times[row]), record->stamp, false);
         view->rows[row].name = times[row];
@@ -1784,38 +2268,34 @@ static void view_history(feeding_view_t *view, char date_title[32], char summary
     }
 }
 
-static void view_week(feeding_view_t *view)
+static void view_week(feeding_view_t *view, char range[48])
 {
     view->kind = FEED_UI_WEEK;
     view->title = "七日趋势";
-    int end = history_end();
-    view->week_end = end;
-    if (end < 0) {
+    week_selection_t week = week_selection(0);
+    view->week_end = week.end;
+    if (week.end < 0) {
         view->subtitle = "暂无日期或记录";
         view->footer = "中键 校时   长按 返回";
         return;
     }
-    view->subtitle = "上下键换日 · 长按跳七天";
-    view->footer = "中键 时段   长按 返回";
-    int oldest = oldest_history_day(end);
-    int day = adjust(s_week_day, 0, oldest, end);
-    int anchor = s_clock_ready ? (int)(s_now / MOVEMENT_DAY) : end;
-    int future_weeks = (end - anchor + 6) / 7;
-    view->page_count = future_weeks + (anchor - oldest) / 7 + 1;
-    if (day <= anchor) {
-        int weeks_ago = (anchor - day) / 7;
-        view->week_end = anchor - weeks_ago * 7;
-        view->page_number = future_weeks + weeks_ago + 1;
+    movement_date_t first = movement_date_decode((uint32_t)week.first * MOVEMENT_DAY);
+    movement_date_t last = movement_date_decode((uint32_t)week.last * MOVEMENT_DAY);
+    if (first.year == last.year) {
+        snprintf(range, 48, "%04d/%02d/%02d - %02d/%02d", first.year, first.month, first.day, last.month, last.day);
     } else {
-        // A backward clock correction can leave records after today's calendar page.
-        int future_page = (day - anchor - 1) / 7;
-        int week_end = anchor + (future_page + 1) * 7;
-        view->week_end = week_end < end ? week_end : end;
-        view->page_number = future_weeks - future_page;
+        snprintf(range, 48, "%04d/%02d/%02d - %04d/%02d/%02d",
+                 first.year, first.month, first.day, last.year, last.month, last.day);
     }
-    view->focus = day - view->week_end + 6;
-    feeding_week(&s_data, view->week_end, view->week);
-    movement_date_t selected = movement_date_decode((uint32_t)day * MOVEMENT_DAY);
+    view->subtitle = range;
+    view->subtitle_detail = "短按上下选日 · 长按切周";
+    view->footer = "中键看趋势 · 长按中键返回";
+    view->week_last_day = week.last;
+    view->page_count = week.pages;
+    view->page_number = week.page;
+    view->focus = week.selected - week.end + MOVEMENT_WEEK_DAYS - 1;
+    feeding_week(&s_data, week.end, view->week);
+    movement_date_t selected = movement_date_decode((uint32_t)week.selected * MOVEMENT_DAY);
     feeding_day_t stats = view->week[view->focus];
     snprintf(view->rows[0].value, sizeof(view->rows[0].value), "%02d/%02d · %u 次",
              selected.month, selected.day, stats.count);
@@ -1831,97 +2311,58 @@ static void view_week(feeding_view_t *view)
     }
 }
 
-static void view_hours(feeding_view_t *view, char date[48])
+static void view_hours(feeding_view_t *view, char date[48], int day)
 {
+    bool follows_today = s_page == PAGE_TODAY;
+    view->title = follows_today || day == today_day() ? "今日趋势" : "当日趋势";
+    if (follows_today && !s_storage) {
+        view->subtitle = "本机存储不可用";
+        view->footer = "长按中键 返回";
+        return;
+    }
+    if (day < 0) {
+        view->subtitle = "确认设备时间后查看今日";
+        view->footer = "中键 校时   长按 返回";
+        return;
+    }
     view->kind = FEED_UI_HOURS;
-    view->title = "时段分布";
-    movement_date_t selected = movement_date_decode((uint32_t)s_hours_day * MOVEMENT_DAY);
-    snprintf(date, 48, "%04d/%02d/%02d", selected.year, selected.month, selected.day);
+    movement_date_t selected = movement_date_decode((uint32_t)day * MOVEMENT_DAY);
+    snprintf(date, 48, "%04d/%02d/%02d · 按小时", selected.year, selected.month, selected.day);
     view->subtitle = date;
-    view->footer = "上下键换日  中键看明细";
-    view->hours = feeding_hours(&s_data, s_hours_day);
+    view->footer = follows_today ? "中键 看记录   长按 返回" : "上下选日 · 中键看记录";
+    view->hours = feeding_hours(&s_data, day);
 }
 
 static void view_preparation(feeding_view_t *view)
 {
-    static const char *const rows[] = {"冲调用水温度", "冲调指南", "保存温度", "清除温度"};
+    const char *const rows[] = {"冲调用水温度", "冲调指南", "保存设置", s_preparation_clear ? "取消清除" : "清除温度"};
     view->title = "奶粉冲调";
     view->subtitle = s_focus == PREP_BASIS && s_preparation_basis == FEED_BASIS_CDC
         ? "满2个月且用水安全" : "按产品说明和指南核对";
     row_names(view, rows, rows_on_page());
+    if (!view->editing) {
+        view->footer = "中键 选择   长按 退出";
+    }
     if (s_preparation_water_c) {
         snprintf(view->rows[PREP_WATER].value, sizeof(view->rows[0].value), "%u °C", s_preparation_water_c);
     } else {
         value_text(view, PREP_WATER, "未填写");
     }
     value_text(view, PREP_BASIS, s_preparation_basis ? feeding_ui_basis(s_preparation_basis) : "仅保存温度");
-}
-
-static void view_import(feeding_view_t *view, char summary[48])
-{
-    static const char *const ordinary[] = {"确认导入", "取消"};
-    static const char *const with_uncertain[] = {"导入可确认项", "导入全部", "待核对项", "取消"};
-    view->title = "确认导入";
-    if (s_import_report.retained) {
-        snprintf(summary, 48, "保留本机 %u · 差异 %u", s_import_report.retained, s_import_report.changed);
-        view->subtitle = summary;
-    } else {
-        view->subtitle = "仅添加喂奶记录";
-    }
-    bool uncertain = s_import_report.uncertain != 0;
-    row_names(view, uncertain ? with_uncertain : ordinary, rows_on_page());
-    snprintf(view->rows[IMPORT_SAFE].value, sizeof(view->rows[0].value), "%u 笔",
-             s_import_report.additions - s_import_report.uncertain);
-    if (uncertain) {
-        snprintf(view->rows[IMPORT_ALL].value, sizeof(view->rows[0].value), "%u 笔", s_import_report.additions);
-        snprintf(view->rows[IMPORT_REVIEW].value, sizeof(view->rows[0].value), "%u 笔",
-                 s_import_report.uncertain);
-    }
-    view->footer = "中键 选择   长按 取消";
-}
-
-static void view_import_review(feeding_view_t *view, char detail[48],
-                               char times[FEED_UI_ROWS_ON_SCREEN][ROW_TIME_BYTES])
-{
-    view->title = "待核对记录";
-    view->subtitle = "同一时间已有其他记录";
-    view->footer = "上下键浏览 · 长按返回";
-    view_list_pages(view, s_focus, s_import_report.uncertain);
-    unsigned start = (view->page_number - 1) * FEED_UI_ROWS_ON_SCREEN;
-    view->focus = s_focus - start;
-    unsigned seen = 0;
-    for (unsigned i = 0; i < s_import_report.additions && view->row_count < FEED_UI_ROWS_ON_SCREEN; ++i) {
-        if (!feeding_import_uncertain(&s_import_report, i) || seen++ < start) {
-            continue;
-        }
-        feeding_record_t record = feeding_backup_record(s_import, i);
-        unsigned row = view->row_count++;
-        if (row == view->focus) {
-            movement_date_t date = movement_date_decode(record.stamp);
-            snprintf(detail, 48, "%04d/%02d/%02d %02d:%02d:%02d",
-                     date.year, date.month, date.day, date.hour, date.minute, date.second);
-            view->subtitle_detail = detail;
-        }
-        feeding_ui_time(times[row], sizeof(times[row]), record.stamp, false);
-        view->rows[row].name = times[row];
-        if (record.ml) {
-            snprintf(view->rows[row].value, sizeof(view->rows[0].value), "%s %u mL",
-                     feeding_ui_type(record.type), record.ml);
-        } else {
-            value_text(view, row, feeding_ui_type(record.type));
-        }
+    if (s_preparation_clear) {
+        value_text(view, PREP_SAVE, "待保存清除");
     }
 }
 
 static void render(void)
 {
-    static const char *const menu[] = {"撤销最近一笔", "喂养参考", "设置"};
+    static const char *const menu[] = {"撤销最近一笔", "喂养参考", "数据管理", "设置"};
+    page_t appearance = s_page == PAGE_EDIT_EXIT ? s_editor_exit.editor.page
+                      : s_page == PAGE_TRANSFER && s_transfer_back == PAGE_CLOCK ? PAGE_CLOCK : s_page;
+    bool draft_theme = appearance == PAGE_SETTINGS_GROUP || settings_parent_field(appearance) != SET_ITEMS;
     feeding_view_t view = {
         .kind = FEED_UI_LIST,
-        .dark = s_page == PAGE_SETTINGS_GROUP || ((s_page == PAGE_BIRTH || s_page == PAGE_BIRTH_CONFIRM) &&
-                                                !s_birth_from_guide) ||
-                s_page == PAGE_CLEAR_RECORDS || s_page == PAGE_SETTINGS_EXIT || s_page == PAGE_PREPARATION
-                    ? s_settings.dark : s_data.settings.dark,
+        .dark = draft_theme ? s_settings.dark : s_data.settings.dark,
         .battery = s_battery,
         .focus = s_focus,
         .editing = s_editing,
@@ -1949,7 +2390,7 @@ static void render(void)
         view.clock_ready = s_clock_ready;
         view.now = s_now;
         view.alarm = feeding_alarm_check(&s_alarm, s_now);
-        view.silent = !s_data.settings.enabled;
+        view.reminders_off = !s_data.settings.enabled;
         if (s_clock_ready && s_storage) {
             feeding_day_t days[7];
             feeding_week(&s_data, s_now / MOVEMENT_DAY, days);
@@ -1957,7 +2398,7 @@ static void render(void)
             view.record_wait = feeding_record_wait(&s_data, s_now);
             view.birth_age = feeding_birth_age(s_data.birth, true, s_now);
         }
-        if (!view.silent && s_clock_ready && s_data.birth.interval_mode != FEED_INTERVAL_MANUAL &&
+        if (!view.reminders_off && s_clock_ready && s_data.birth.interval_mode != FEED_INTERVAL_MANUAL &&
             !s_alarm_interval) {
             view.interval_hint = auto_interval_hint(&s_data.settings, s_data.birth);
         }
@@ -1967,8 +2408,9 @@ static void render(void)
         view.title = "菜单";
         row_names(&view, menu, MENU_ITEMS);
         break;
-    case PAGE_WEEK: view_week(&view); break;
-    case PAGE_HOURS: view_hours(&view, subtitle); break;
+    case PAGE_WEEK: view_week(&view, subtitle); break;
+    case PAGE_TODAY: view_hours(&view, subtitle, today_day()); break;
+    case PAGE_HOURS: view_hours(&view, subtitle, s_hours_day); break;
     case PAGE_HISTORY: view_history(&view, title, subtitle, subtitle_detail, row_times); break;
     case PAGE_RECORD: view_record(&view, subtitle); break;
     case PAGE_RETRY:
@@ -1980,11 +2422,13 @@ static void render(void)
         break;
     case PAGE_SETTINGS: view_settings_groups(&view); break;
     case PAGE_SETTINGS_GROUP: view_settings(&view); break;
-    case PAGE_SETTINGS_EXIT: {
-        static const char *const rows[] = {"保存并生效", "继续编辑", "放弃修改"};
-        view.title = "设置未保存";
-        view.subtitle = "请选择如何处理修改";
-        row_names(&view, rows, SET_EXIT_ITEMS);
+    case PAGE_EDIT_EXIT: {
+        static const char *const rows[] = {"继续编辑", "保存并退出", "不保存退出"};
+        static const char *const time_rows[] = {"继续编辑", "保留并返回", "放弃并返回"};
+        page_t editor = s_editor_exit.editor.page;
+        bool only_time = editor == PAGE_RECORD_TIME && s_editor_exit.destination.page == PAGE_RECORD;
+        view.title = only_time ? "退出改时" : editor == PAGE_RECORD || editor == PAGE_RECORD_TIME ? "退出记录" : "退出设置";
+        row_names(&view, only_time ? time_rows : rows, EDIT_EXIT_ITEMS);
         break;
     }
     case PAGE_BIRTH: {
@@ -1995,7 +2439,7 @@ static void render(void)
         break;
     }
     case PAGE_BIRTH_CONFIRM: {
-        static const char *const rows[] = {"返回修改", "确认保存"};
+        static const char *const rows[] = {"返回修改", "保存设置"};
         view.title = "核对出生时间";
         snprintf(subtitle, sizeof(subtitle), "%04d/%02d/%02d %02d:%02d",
                  s_date.year, s_date.month, s_date.day, s_date.hour, s_date.minute);
@@ -2022,7 +2466,9 @@ static void render(void)
         row_names(&view, rows, CLEAR_ITEMS);
         break;
     }
-    case PAGE_CLOCK: view_date(&view, "设备校时", "请与现在的本地时间核对"); break;
+    case PAGE_CLOCK:
+        view_date(&view, "设备校时", s_clock_phone_ready ? "手机时间待保存" : "请核对本地时间");
+        break;
     case PAGE_FIRST: view_date(&view, "第一次提醒", "仅在没有记录时使用"); break;
     case PAGE_RECORD_TIME: view_date(&view, "修改喂奶时间", "保存明细后生效"); break;
     case PAGE_UNDO:
@@ -2034,24 +2480,23 @@ static void render(void)
                         feeding_record_at(&s_data, 0)->stamp, true);
         break;
     case PAGE_TRANSFER: {
-        const char *const rows[] = {
-            s_ssid, s_phone_only ? "连接" : "密码", "网页地址", "备份范围",
-        };
-        view.title = s_phone_only ? "手机对时" : "记录备份";
-        snprintf(subtitle, sizeof(subtitle), "连接后打开网页 · %u 秒", s_transfer_seconds);
-        view.subtitle = s_closing ? "正在关闭热点" : subtitle;
-        row_names(&view, rows, s_phone_only ? 3 : 4);
-        value_text(&view, 1, s_phone_only ? "手机直接加入" : s_wifi_password);
-        value_text(&view, 2, MOVEMENT_TRANSFER_HOST);
-        if (!s_phone_only) {
-            value_text(&view, 3, "仅喂奶记录");
+        const char *const rows[] = {s_ssid, "连接", "网页地址"};
+        view.title = s_transfer_back == PAGE_CLOCK ? "自动校时" : s_phone_only ? "手机对时" : "数据管理";
+        view.subtitle = "连接后打开网页";
+        if (s_phone_only) {
+            snprintf(subtitle, sizeof(subtitle), "连接后打开网页 · %u 秒", s_transfer_seconds);
+            view.subtitle = subtitle;
         }
+        if (s_closing) {
+            view.subtitle = "正在关闭热点";
+        }
+        row_names(&view, rows, sizeof(rows) / sizeof(*rows));
+        value_text(&view, 1, "手机直接加入");
+        value_text(&view, 2, MOVEMENT_TRANSFER_HOST);
         view.focus = view.row_count;
         view.footer = s_phone_only ? "中键 手动校时  长按 返回" : "长按中键 关闭热点";
         break;
     }
-    case PAGE_IMPORT: view_import(&view, subtitle); break;
-    case PAGE_IMPORT_REVIEW: view_import_review(&view, subtitle_detail, row_times); break;
     case PAGE_REFERENCE: {
         static const char *const titles[] = {"喂养参考", "奶粉冲调", "注意事项"};
         unsigned count = reference_pages();
@@ -2123,9 +2568,6 @@ static TickType_t next_wait(movement_screen_t screen, int64_t now)
     }
     bool auto_wakeup = s_clock_ready && s_data.settings.enabled &&
                        s_data.birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA && s_data.birth.birth_day;
-    if (!s_alarm.armed && !auto_wakeup) {
-        return portMAX_DELAY;
-    }
     // The display can enter standby while the local clock keeps a monotonic deadline.
     int64_t deadline = INT64_MAX;
     if (s_alarm.armed) {
@@ -2134,12 +2576,21 @@ static TickType_t next_wait(movement_screen_t screen, int64_t now)
             deadline = s_alarm_retry_at;
         }
     }
+    if (s_alarm.next_record) {
+        int64_t record_at = s_clock.started_at_us + ((int64_t)s_alarm.next_record - s_clock.stamp) * 1000000;
+        if (record_at < deadline) {
+            deadline = record_at;
+        }
+    }
     if (auto_wakeup) {
         uint32_t next_day = next_birth_day(s_now);
         int64_t next_day_at = s_clock.started_at_us + ((int64_t)next_day - s_clock.stamp) * 1000000;
         if (next_day_at < deadline) {
             deadline = next_day_at;
         }
+    }
+    if (deadline == INT64_MAX) {
+        return portMAX_DELAY;
     }
     int64_t remaining = deadline - now;
     if (remaining <= 0) {

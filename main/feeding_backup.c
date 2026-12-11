@@ -5,7 +5,15 @@
 #include "backup_format.h"
 
 static const uint8_t magic[] = {'P', 'A', 'S', 'S', 'W', 'N'};
-enum { BACKUP_VERSION_WITHOUT_CONFIRMATION = 3, BACKUP_VERSION = 4 };
+enum { BACKUP_WITHOUT_IDS = 1, BACKUP_WITHOUT_EDIT_TIME, BACKUP_WITHOUT_CONFIRMATION, BACKUP_VERSION };
+
+static unsigned entry_size(uint8_t version)
+{
+    if (version == BACKUP_WITHOUT_IDS) {
+        return 8;
+    }
+    return version == BACKUP_WITHOUT_EDIT_TIME ? 16 : FEED_BACKUP_ENTRY;
+}
 
 static uint64_t entry_id(const uint8_t *entry)
 {
@@ -43,35 +51,45 @@ bool feeding_backup_write(const feeding_data_t *data, uint8_t *out, size_t size)
 
 feeding_record_t feeding_backup_record(const uint8_t *file, unsigned index)
 {
-    const uint8_t *entry = file + FEED_BACKUP_HEADER + FEED_BACKUP_ENTRY * index;
+    uint8_t version = file[6];
+    const uint8_t *entry = file + FEED_BACKUP_HEADER + entry_size(version) * index;
     uint32_t details = backup_read_u32(entry + 4);
     return (feeding_record_t){
         .stamp = backup_read_u32(entry), .ml = (uint16_t)details,
         .type = (uint8_t)(details >> 16), .flags = (uint8_t)(details >> 24),
-        .id = entry_id(entry), .edited_at = backup_read_u32(entry + 16),
+        .id = version == BACKUP_WITHOUT_IDS ? 0 : entry_id(entry),
+        .edited_at = version >= BACKUP_WITHOUT_CONFIRMATION ? backup_read_u32(entry + 16) : 0,
     };
 }
 
-bool feeding_backup_read(uint8_t *file, size_t size, unsigned *count)
+bool feeding_backup_read(const uint8_t *file, size_t size, unsigned *count)
 {
     if (size < FEED_BACKUP_HEADER || memcmp(file, magic, sizeof(magic)) ||
-        (file[6] != BACKUP_VERSION && file[6] != BACKUP_VERSION_WITHOUT_CONFIRMATION) || file[7]) {
+        file[6] < BACKUP_WITHOUT_IDS || file[6] > BACKUP_VERSION || file[7]) {
         return false;
     }
+    uint8_t version = file[6];
+    unsigned width = entry_size(version);
     uint32_t entries = backup_read_u32(file + 8);
     const uint8_t *payload = file + FEED_BACKUP_HEADER;
-    if (entries > FEEDING_CAPACITY || size != FEED_BACKUP_HEADER + FEED_BACKUP_ENTRY * entries ||
+    if (entries > FEEDING_CAPACITY || size != FEED_BACKUP_HEADER + width * entries ||
         backup_crc32(payload, size - FEED_BACKUP_HEADER) != backup_read_u32(file + 12)) {
         return false;
     }
     for (unsigned i = 0; i < entries; ++i) {
         feeding_record_t record = feeding_backup_record(file, i);
-        if (!record.id || !feeding_record_valid(record) ||
-            (file[6] == BACKUP_VERSION_WITHOUT_CONFIRMATION && record.flags)) {
+        if (!feeding_record_valid(record) || (version < BACKUP_VERSION && record.flags) ||
+            (version <= BACKUP_WITHOUT_EDIT_TIME && record.type >= FEED_TYPE_MIXED)) {
+            return false;
+        }
+        if (version == BACKUP_WITHOUT_IDS) {
+            continue;
+        }
+        if (!record.id) {
             return false;
         }
         for (unsigned j = 0; j < i; ++j) {
-            if (entry_id(payload + FEED_BACKUP_ENTRY * j) == record.id) {
+            if (entry_id(payload + width * j) == record.id) {
                 return false;
             }
         }
@@ -98,7 +116,9 @@ bool feeding_import_uncertain(const feeding_import_t *report, unsigned index)
 bool feeding_backup_prepare(const feeding_data_t *data, uint8_t *file, unsigned count,
                             feeding_import_t *report)
 {
-    *report = (feeding_import_t){0};
+    *report = (feeding_import_t){.available = FEEDING_CAPACITY - data->count};
+    uint8_t matched[FEEDING_CAPACITY / 8] = {0};
+    unsigned width = entry_size(file[6]);
     uint8_t *payload = file + FEED_BACKUP_HEADER;
     for (unsigned i = 0; i < count; ++i) {
         feeding_record_t incoming = feeding_backup_record(file, i);
@@ -107,8 +127,12 @@ bool feeding_backup_prepare(const feeding_data_t *data, uint8_t *file, unsigned 
         for (unsigned j = 0; j < data->count; ++j) {
             const feeding_record_t *local = feeding_record_at(data, j);
             same_time |= local->stamp == incoming.stamp;
-            if (local->id == incoming.id) {
+            // Before IDs, identical entries can only be matched one for one.
+            bool matches = incoming.id ? local->id == incoming.id
+                : !bit_set(matched, j) && feeding_record_same_values(local, &incoming);
+            if (matches) {
                 match = local;
+                mark(matched, j);
                 break;
             }
         }
@@ -124,9 +148,16 @@ bool feeding_backup_prepare(const feeding_data_t *data, uint8_t *file, unsigned 
             mark(report->review, report->additions);
             ++report->uncertain;
         }
-        memmove(payload + FEED_BACKUP_ENTRY * report->additions, payload + FEED_BACKUP_ENTRY * i,
-                FEED_BACKUP_ENTRY);
+        memmove(payload + width * report->additions, payload + width * i, width);
         ++report->additions;
+        if (incoming.flags & FEED_RECORD_TYPE_CONFIRMED) {
+            ++report->type_confirmed;
+            report->review_type_confirmed += same_time;
+        }
+        if (incoming.flags & FEED_RECORD_AMOUNT_CONFIRMED) {
+            ++report->amount_confirmed;
+            report->review_amount_confirmed += same_time;
+        }
     }
-    return report->additions + data->count <= FEEDING_CAPACITY;
+    return report->additions - report->uncertain <= report->available;
 }

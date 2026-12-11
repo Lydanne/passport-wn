@@ -26,9 +26,9 @@ static void counts_and_details(void)
     feeding_week(&data, day, week);
     assert(week[5].count == 1 && !week[5].confirmed_ml && !week[5].pending_ml);
     assert(week[6].count == 2 && !week[6].confirmed_ml && !week[6].pending_ml);
-    const feeding_record_t *ordered[FEEDING_CAPACITY];
+    feeding_record_order_t ordered[FEEDING_CAPACITY];
     assert(feeding_day_records(&data, day, ordered) == 2);
-    assert(ordered[0]->stamp == stamp(7, 1, 0) && ordered[1]->stamp == stamp(7, 0, 1));
+    assert(ordered[0].stamp == stamp(7, 1, 0) && ordered[1].stamp == stamp(7, 0, 1));
     feeding_record_t draft = *feeding_record_at(&data, 1);
     draft.ml = 120;
     draft.type = FEED_TYPE_EXPRESSED;
@@ -56,12 +56,18 @@ static void counts_and_details(void)
     assert(feeding_latest(&data)->stamp == stamp(6, 23, 59));
     assert(feeding_append(&data, (feeding_record_t){.stamp = stamp(6, 22, 0)}));
     assert(feeding_day_records(&data, day - 1, ordered) == 3);
-    assert(ordered[0]->stamp == stamp(6, 23, 59) && ordered[2]->stamp == stamp(6, 22, 0));
+    assert(ordered[0].stamp == stamp(6, 23, 59) && ordered[2].stamp == stamp(6, 22, 0));
     assert(feeding_validate(&data));
 
-    for (unsigned i = 0; i <= FEEDING_CAPACITY; ++i) {
+    feeding_clear_records(&data);
+    for (unsigned i = 0; i < FEEDING_CAPACITY; ++i) {
         assert(feeding_append(&data, (feeding_record_t){.stamp = stamp(7, 4, 0) + i}));
     }
+    assert(!feeding_append(&data, (feeding_record_t){.stamp = stamp(7, 5, 0)}));
+    assert(data.count == FEEDING_CAPACITY);
+    assert(feeding_record_at(&data, FEEDING_CAPACITY - 1)->stamp == stamp(7, 4, 0));
+    assert(feeding_delete(&data, FEEDING_CAPACITY - 1));
+    assert(feeding_append(&data, (feeding_record_t){.stamp = stamp(7, 5, 0)}));
     assert(data.count == FEEDING_CAPACITY);
     assert(feeding_record_at(&data, FEEDING_CAPACITY - 1)->stamp == stamp(7, 4, 0) + 1);
     assert(feeding_undo(&data) && data.count == FEEDING_CAPACITY - 1);
