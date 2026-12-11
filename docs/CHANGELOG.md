@@ -12,6 +12,14 @@
 
 ## Unreleased
 
+## v0.6.0-passport-wn - 2026-12-11
+
+- Data Management in the main menu opens a temporary phone hotspot. The web page can add, filter, edit and delete feeding records, provides a JSON API, and lets you inspect a `.wnbak` before merging it.
+- Hold Up on Home for Seven Days. In the chart, hold Up or Down to switch weeks, press either to select a date, then press Center for its hourly chart and again for its records. Hold Down on Home for today's chart. The device log shows six entries per page.
+- Settings pages include Save Settings and offer to save or discard changes when you leave. Clock Setup can get the phone's local time. When reminders are off, Home emphasizes the time since the last feed and its volume.
+- The device and browser use the same order for entries saved in the same second and retain existing entries when the log is full. Changing the time preserves confirmation status. Editing protects unsaved changes, and a backward clock correction reschedules reminders as later records become current again.
+- Compatible app-only upgrades retain v0.1.0 records and settings. The browser accepts older `.wnbak` backups, preserves existing records and confirmations when merging, and skips potential same-second duplicates by default.
+
 ## v0.5.0-passport-wn - 2026-12-08
 
 - New devices start with powdered formula and feeding reminders enabled. The first clock setup introduces birth time, and saving it requires reviewing the full date and time.
