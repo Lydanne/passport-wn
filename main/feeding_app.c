@@ -370,7 +370,8 @@ static feeding_web_result_t act_on_import(const feeding_web_request_t *request, 
     if (!request->input.restore.include_uncertain) {
         added -= s_import_report.uncertain;
     }
-    if (added > FEEDING_CAPACITY - s_data.count) {
+    unsigned available = FEEDING_CAPACITY - s_data.count;
+    if (added > available) {
         return FEED_WEB_FULL;
     }
     if (!added) {
