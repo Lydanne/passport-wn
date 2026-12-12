@@ -12,6 +12,14 @@
 
 ## Unreleased
 
+## v0.8.0-passport-wn - 2026-12-12
+
+- Home highlights the next countdown when reminders are on and time since the last feed when they are off. Check the date, time, baby's age and today's count, with prefills clearly distinguished from confirmed amounts.
+- During duplicate protection, tap the same button again to review the saved feed. Enter the actual amount and press OK to confirm without adding another entry.
+- Today and Seven Days compare cumulative totals with the same period yesterday or in the previous seven days. Count bars align with the timeline. Charts and lists share a feeding type filter. With enough history, estimates show patterns without changing reminders.
+- Set the feeding mode, Home buttons and volume prefills separately. Use recent bottle amounts or age-based prefills for eligible formula feeds. Compare age references with recent habits and choose whether to apply a recent interval to reminders.
+- Adjust record sound volume, brightness and screen timeout. Power Saving caps brightness and shortens the timeout. Turning it off restores manual settings.
+
 ## v0.7.0-passport-wn - 2026-12-12
 
 - All three Home buttons can log feeds. Up defaults to direct nursing and Center and Down to powdered formula. Assign each under Settings → Baby and Records. Direct nursing leaves the volume blank.
