@@ -2,7 +2,7 @@
 
 #include "feeding_model.h"
 
-enum { FEED_UI_MAX_ROWS = 8, FEED_UI_ROWS_ON_SCREEN = 6 };
+enum { FEED_UI_MAX_ROWS = 11, FEED_UI_ROWS_ON_SCREEN = 6 };
 
 typedef enum {
     FEED_UI_HOME, FEED_UI_LIST, FEED_UI_WEEK, FEED_UI_HOURS, FEED_UI_REFERENCE,
@@ -34,7 +34,8 @@ typedef struct {
     feeding_alarm_prompt_t alarm_prompt;
     int battery;
     uint32_t now, latest, due;
-    bool has_latest, storage_ready, quick_fill;
+    bool has_latest, storage_ready;
+    feeding_type_t record_types[FEED_KEY_COUNT];
     unsigned today_count, latest_ml, record_wait;
     const char *latest_amount_source;
     feeding_age_t birth_age;

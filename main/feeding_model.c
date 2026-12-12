@@ -10,6 +10,7 @@ _Static_assert(sizeof(feeding_settings_t) == 16, "NVS settings layout");
 _Static_assert(offsetof(feeding_data_t, preparation_configured) == 239, "NVS preparation flag offset");
 _Static_assert(offsetof(feeding_data_t, birth) == 240, "NVS birth settings offset");
 _Static_assert(offsetof(feeding_data_t, birth_guide_done) == 246, "NVS birth guide flag offset");
+_Static_assert(offsetof(feeding_data_t, record_keys) == 247, "NVS record keys offset");
 _Static_assert(offsetof(feeding_data_t, records) == 256, "NVS record offset");
 _Static_assert(sizeof(feeding_data_t) == 20736, "NVS snapshot layout");
 
@@ -21,6 +22,7 @@ void feeding_defaults(feeding_data_t *data)
 {
     memset(data, 0, sizeof(*data));
     data->version = FEEDING_VERSION;
+    data->record_keys = FEED_KEY_DEFAULTS;
     data->settings.enabled = 1;
     data->settings.interval_min = 180;
     data->settings.volume = 55;
@@ -130,6 +132,7 @@ bool feeding_validate(const feeding_data_t *data)
         !data->next_id || data->count > FEEDING_CAPACITY || data->head >= FEEDING_CAPACITY ||
         data->next_settled >= FEEDING_SETTLED_SLOTS || data->record_silent > 1 ||
         data->record_guard_disabled > 1 || data->birth_guide_done > 1 ||
+        data->record_keys >= FEED_KEY_LIMIT ||
         data->birth.interval_mode >= FEED_INTERVAL_MODE_COUNT ||
         data->birth.birth_minute > MOVEMENT_DAY / 60 ||
         (!data->birth.birth_day && data->birth.birth_minute) ||

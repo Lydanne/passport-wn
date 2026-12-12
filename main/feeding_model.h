@@ -3,10 +3,12 @@
 #include "movement_log.h"
 
 enum {
-    FEEDING_VERSION = 8,
+    FEEDING_VERSION = 10,
+    FEEDING_VERSION_CENTER_ONLY = 9,
     FEEDING_VERSION_WITHOUT_CONFIRMATION = 5,
     FEEDING_VERSION_WITH_CONFIRMATION = 6,
     FEEDING_VERSION_WITH_PREPARATION_PRESETS = 7,
+    FEEDING_VERSION_WITH_BIRTH_GUIDE = 8,
     FEEDING_CAPACITY = 1024,
     FEEDING_WEB_PAGE_SIZE = 8,
     FEEDING_PLAN_SLOTS = 4,
@@ -24,6 +26,31 @@ typedef enum {
     FEED_TYPE_UNKNOWN, FEED_TYPE_NURSING, FEED_TYPE_EXPRESSED,
     FEED_TYPE_POWDER, FEED_TYPE_LIQUID, FEED_TYPE_MIXED, FEED_TYPE_COUNT,
 } feeding_type_t;
+
+typedef enum { FEED_UP, FEED_CENTER, FEED_DOWN, FEED_KEY_COUNT } feeding_key_t;
+
+// Store three base-six digits in the former padding byte to keep the record offset unchanged.
+enum {
+    FEED_KEY_LIMIT = FEED_TYPE_COUNT * FEED_TYPE_COUNT * FEED_TYPE_COUNT,
+    FEED_KEY_DEFAULTS = FEED_TYPE_NURSING + FEED_TYPE_COUNT * (FEED_TYPE_POWDER + FEED_TYPE_COUNT * FEED_TYPE_POWDER),
+};
+_Static_assert(FEED_KEY_LIMIT <= 256, "NVS shortcut capacity");
+
+static inline int feeding_key_weight(feeding_key_t key)
+{
+    static const int weights[FEED_KEY_COUNT] = {1, FEED_TYPE_COUNT, FEED_TYPE_COUNT * FEED_TYPE_COUNT};
+    return weights[key];
+}
+
+static inline feeding_type_t feeding_key_type(uint8_t keys, feeding_key_t key)
+{
+    return (keys / feeding_key_weight(key)) % FEED_TYPE_COUNT;
+}
+
+static inline uint8_t feeding_key_set(uint8_t keys, feeding_key_t key, feeding_type_t type)
+{
+    return keys + ((int)type - (int)feeding_key_type(keys, key)) * feeding_key_weight(key);
+}
 
 typedef enum {
     FEED_PATTERN_UNKNOWN, FEED_PATTERN_NURSING, FEED_PATTERN_EXPRESSED,
@@ -112,6 +139,7 @@ typedef struct {
     uint8_t preparation_configured; // The mixing-water settings use the last plan slot.
     feeding_birth_settings_t birth;
     uint8_t birth_guide_done;
+    uint8_t record_keys; // Packed Up, Center and Down choices.
     uint64_t next_id;
     feeding_record_t records[FEEDING_CAPACITY];
 } feeding_data_t;

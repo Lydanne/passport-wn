@@ -46,7 +46,7 @@ static struct {
     lv_obj_t *reminder_card, *reminder_label, *reminder_time, *reminder_value, *reminder_detail;
     lv_obj_t *countdown, *seconds, *progress;
     lv_obj_t *last_time, *last_elapsed, *last_amount;
-    lv_obj_t *feedback, *action_card, *action;
+    lv_obj_t *feedback, *action_card, *action, *record_keys, *key_labels[FEED_KEY_COUNT];
     lv_obj_t *shortcuts, *attention_hint;
 } s_home;
 static struct {
@@ -220,9 +220,17 @@ static void build_home(home_layout_t layout)
         build_reminder_home();
     }
     s_home.feedback = center(14, 229, 212, &feeding_font_16, accent, "");
-    s_home.action_card = block(s_screen, 24, 252, 192, 36, 9, s_palette->home_action);
-    s_home.action = text_at(s_home.action_card, 0, 3, 192, &feeding_font_24,
+    s_home.action_card = block(s_screen, 14, 249, 212, 46, 9, s_palette->home_action);
+    s_home.action = text_at(s_home.action_card, 0, 8, 212, &feeding_font_24,
                             ink, LV_TEXT_ALIGN_CENTER, "");
+    s_home.record_keys = block(s_home.action_card, 0, 0, 212, 46, 0, s_palette->home_action);
+    lv_obj_set_style_bg_opa(s_home.record_keys, LV_OPA_TRANSP, 0);
+    static const char *const keys[] = {"上键", "中键", "下键"};
+    for (unsigned i = 0; i < FEED_KEY_COUNT; ++i) {
+        int x = 1 + 70 * i;
+        text_at(s_home.record_keys, x, 2, 70, &feeding_font_16, accent, LV_TEXT_ALIGN_CENTER, keys[i]);
+        s_home.key_labels[i] = text_at(s_home.record_keys, x, 22, 70, &feeding_font_16, ink, LV_TEXT_ALIGN_CENTER, "");
+    }
 
     s_home.shortcuts = block(s_screen, 14, 298, 212, 20, 0, paper);
     text_at(s_home.shortcuts, 4, 0, 34, &feeding_font_16, accent, LV_TEXT_ALIGN_LEFT, "长按");
@@ -454,8 +462,8 @@ static void draw_home(const feeding_view_t *view, home_layout_t layout)
         draw_last_feed(view, last_time, last_elapsed);
     }
 
-    const char *action = "记一笔";
-    const char *feedback = view->notice ? view->notice : view->quick_fill ? "短按下键看明细" : "";
+    const char *action = NULL;
+    const char *feedback = view->notice ? view->notice : "";
     char wait[32];
     uint32_t action_color = s_palette->home_action;
     if (view->attention) {
@@ -475,7 +483,16 @@ static void draw_home(const feeding_view_t *view, home_layout_t layout)
     lv_obj_set_flag(s_home.shortcuts, LV_OBJ_FLAG_HIDDEN, reminder_controls_active(view));
     lv_obj_set_flag(s_home.attention_hint, LV_OBJ_FLAG_HIDDEN, !view->attention);
     set_text(s_home.feedback, feedback);
-    set_text(s_home.action, action);
+    lv_obj_set_flag(s_home.action, LV_OBJ_FLAG_HIDDEN, !action);
+    lv_obj_set_flag(s_home.record_keys, LV_OBJ_FLAG_HIDDEN, action != NULL);
+    if (action) {
+        set_text(s_home.action, action);
+    } else {
+        static const char *const labels[] = {"记一笔", "母乳亲喂", "瓶喂母乳", "配方奶粉", "即饮配方", "混合喂养"};
+        for (unsigned i = 0; i < FEED_KEY_COUNT; ++i) {
+            set_text(s_home.key_labels[i], labels[view->record_types[i]]);
+        }
+    }
 }
 
 static void draw_list(const feeding_view_t *view)

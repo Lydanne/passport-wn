@@ -2,9 +2,7 @@
 
 # Feeding Assistant
 
-An offline feeding log and reminder for FoloToy AI Passport. One press saves
-an entry with the usual feeding type and volume. Open its details to confirm or
-correct the actual amount. Home emphasizes the countdown when reminders are
+An offline feeding log and reminder for FoloToy AI Passport. Each Home button can log a specific feeding type or follow your usual method. Home emphasizes the countdown when reminders are
 on and the time since the last feed when they are off. Saving the birth time
 updates the baby's age and feeding references.
 
@@ -15,23 +13,23 @@ updates the baby's age and feeding references.
 1. At boot, join the `Passport-WN-…` hotspot shown on the display to sync the clock.
    Center opens Clock Setup. After the first clock setup, enter the baby's birth
    time for age and feeding references, or choose to fill it in later.
-2. A new device starts with powdered formula and reminders enabled. Press Center
-   on the lit home screen to log a feed and start the next countdown. Press Down
-   during the save prompt to open that entry. Duplicate protection
-   starts enabled.
+2. Reminders and duplicate protection start enabled. On the lit home screen,
+   Up defaults to nursing and both Center and Down default to powdered formula.
+   Customize each button under Settings → Baby and Records and save. Open the log from Today's Trend to fill in the actual volume.
 3. At the deadline, a four-note chime repeats. Press Center once to stop it,
    release the button, and press again to log a feed. [See the reminder screens](docs/assets/feeding-assistant-guide.md#reminders)
 4. On Home, hold Up for Seven Days. Press Up or Down to choose a day, or hold
    either to switch weeks. Press Center for the selected day's hourly chart,
    then press Center again for its records, six per page. Hold Down on Home to
    go directly to Today's Trend. Hold Center on Home to open the menu. Under
-   Settings → Device and Data → Clock Setup, Auto Sync gets the phone's time.
+   Settings → Device and Data → Clock Setup, Auto Sync saves the phone's local time without confirmation.
    Save Settings applies the current page's edits.
 5. Choose Data Management from the main menu. Join the open hotspot shown on
    the device and use the sign-in page or the [device page](http://192.168.4.1)
    to add, filter, edit or delete entries, or transfer `.wnbak` backups. The Data
    API tab opens the records as JSON and shows request examples. Hold Center
    to turn off the hotspot when done.
+6. Hold Center on Home and choose White Noise. Select Volume or Timer, press Center to edit, adjust with Up or Down and press Center to finish. Adjusting volume during playback keeps the countdown running. Select Stop and press Center to stop.
 
 [Illustrated user guide](docs/assets/feeding-assistant-guide.md) · [Development prompt](docs/assets/feeding-assistant-prompt.md)
 
