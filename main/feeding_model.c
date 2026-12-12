@@ -14,7 +14,8 @@ _Static_assert(offsetof(feeding_data_t, record_keys) == 247, "NVS record keys of
 _Static_assert(offsetof(feeding_data_t, records) == 256, "NVS record offset");
 _Static_assert(offsetof(feeding_data_t, display) == 20736, "NVS v10 snapshot layout");
 _Static_assert(offsetof(feeding_data_t, retained) == 20744, "NVS v11 snapshot layout");
-_Static_assert(sizeof(feeding_data_t) == 20768, "NVS snapshot layout");
+_Static_assert(offsetof(feeding_data_t, prefs.recent_min) == 20768, "NVS v12 snapshot layout");
+_Static_assert(sizeof(feeding_data_t) == 20776, "NVS snapshot layout");
 
 // Limit CDC's first-days reminder example to the first three days.
 enum { FORMULA_FIRST_DAYS = 3, FORMULA_FIRST_WEEK = 7 };
@@ -182,7 +183,19 @@ bool feeding_validate(const feeding_data_t *data)
     }
     for (unsigned i = 0; i < FEED_PREFILL_COUNT; ++i) {
         unsigned ml = data->prefs.ml[i];
-        if (ml > FEEDING_MAX_ML && !(i && ml == FEED_PREFILL_AGE)) {
+        if (ml > FEEDING_MAX_ML && ml != FEED_PREFILL_RECENT && !(i && ml == FEED_PREFILL_AGE)) {
+            return false;
+        }
+    }
+    if (data->birth.interval_mode == FEED_INTERVAL_RECENT || data->prefs.recent_min) {
+        if (data->prefs.recent_min < FEEDING_MIN_INTERVAL || data->prefs.recent_min > FEEDING_MAX_INTERVAL) {
+            return false;
+        }
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        feeding_amount_range_t range = feeding_general_amount_per_feed(data->prefs.stage[i]);
+        unsigned ml = data->prefs.stage_ml[i];
+        if ((!ml && data->prefs.stage[i]) || ml < range.min_ml || ml > range.max_ml) {
             return false;
         }
     }
@@ -305,7 +318,8 @@ feeding_guide_t feeding_guide(const feeding_settings_t *settings, feeding_age_t 
         return FEED_GUIDE_SPECIAL;
     }
     unsigned month = age.months;
-    if (!age.known || settings->pattern == FEED_PATTERN_UNKNOWN) {
+    if (!age.known || settings->pattern == FEED_PATTERN_UNKNOWN ||
+        (settings->pattern == FEED_PATTERN_FORMULA && !settings->formula_type)) {
         return FEED_GUIDE_UNSET;
     }
     if (month > FEEDING_MAX_AGE) {
@@ -350,6 +364,32 @@ feeding_guide_t feeding_guide(const feeding_settings_t *settings, feeding_age_t 
     }
 }
 
+feeding_daily_t feeding_daily_reference(const feeding_settings_t *settings, feeding_age_t age)
+{
+    if (!age.known || settings->special || !settings->pattern ||
+        (settings->pattern == FEED_PATTERN_FORMULA && !settings->formula_type)) {
+        return (feeding_daily_t){0};
+    }
+    // CDC newborn frequency and the discrete national assessment checkpoints.
+    bool formula = settings->pattern == FEED_PATTERN_FORMULA;
+    if (!age.months && ((formula && age.time_known && age.days < 3) ||
+        (settings->pattern == FEED_PATTERN_NURSING && age.days < 21))) {
+        return (feeding_daily_t){8, 12, 0, 0};
+    }
+    if (formula || settings->pattern == FEED_PATTERN_MIXED) {
+        if (age.months == 1) return (feeding_daily_t){0, 0, 600, 700};
+        if (age.months == 3) return (feeding_daily_t){0, 0, 800, 900};
+    }
+    switch (age.months) {
+    case 6: return (feeding_daily_t){5, 6, 800, 1000};
+    case 8: return (feeding_daily_t){4, 5, 700, 800};
+    case 12: return (feeding_daily_t){2, 3, 600, 700};
+    case 18:
+    case 24: return (feeding_daily_t){2, 3, 400, 600};
+    default: return (feeding_daily_t){0};
+    }
+}
+
 feeding_amount_range_t feeding_general_amount_per_feed(feeding_guide_t guide)
 {
     switch (guide) {
@@ -380,12 +420,15 @@ uint8_t feeding_recommended_keys(const feeding_settings_t *settings)
 }
 
 unsigned feeding_prefill_ml(const feeding_settings_t *settings, const feeding_preferences_t *prefs,
-                            feeding_type_t type, feeding_age_t age)
+                            feeding_type_t type, feeding_age_t age, const feeding_recent_t *recent)
 {
     if (type < FEED_TYPE_EXPRESSED || type > FEED_TYPE_LIQUID) {
         return 0;
     }
     unsigned ml = prefs->ml[type - FEED_TYPE_EXPRESSED];
+    if (ml == FEED_PREFILL_RECENT) {
+        return recent ? recent->ml[type - FEED_TYPE_EXPRESSED] : 0;
+    }
     if (ml != FEED_PREFILL_AGE) {
         return ml;
     }
@@ -393,7 +436,12 @@ unsigned feeding_prefill_ml(const feeding_settings_t *settings, const feeding_pr
         settings->formula_type == FEED_TYPE_UNKNOWN) {
         return 0;
     }
-    return feeding_general_amount_per_feed(feeding_guide(settings, age)).min_ml;
+    feeding_guide_t stage = feeding_guide(settings, age);
+    unsigned i = type - FEED_TYPE_POWDER;
+    if (prefs->stage_ml[i] && prefs->stage[i] == stage) {
+        return prefs->stage_ml[i];
+    }
+    return feeding_general_amount_per_feed(stage).min_ml;
 }
 
 unsigned feeding_interval_minutes(const feeding_settings_t *settings, feeding_birth_settings_t birth,
@@ -410,15 +458,21 @@ unsigned feeding_interval_minutes(const feeding_settings_t *settings, feeding_bi
     if (!age.known) {
         return 0;
     }
-    if (age.days < FORMULA_FIRST_DAYS) {
+    if (age.time_known && age.days < FORMULA_FIRST_DAYS) {
         return 120;
     }
     return age.months >= 1 && age.months < 6 ? 180 : 0;
 }
 
-unsigned feeding_reminder_minutes(const feeding_settings_t *settings, feeding_birth_settings_t birth,
-                                  bool clock_valid, uint32_t now)
+unsigned feeding_reminder_minutes(const feeding_settings_t *settings, const feeding_preferences_t *prefs,
+                                  feeding_birth_settings_t birth, feeding_type_t type, bool clock_valid, uint32_t now)
 {
+    if (birth.interval_mode == FEED_INTERVAL_RECENT) {
+        return prefs->recent_min;
+    }
+    if (birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA && type != FEED_TYPE_POWDER && type != FEED_TYPE_LIQUID) {
+        return settings->use_fixed_fallback ? settings->interval_min : 0;
+    }
     unsigned minutes = feeding_interval_minutes(settings, birth, clock_valid, now);
     if (!minutes && birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA && settings->use_fixed_fallback) {
         return settings->interval_min;
@@ -520,6 +574,10 @@ bool feeding_update(feeding_data_t *data, unsigned index, feeding_record_t recor
     feeding_record_t *existing = &data->records[record_slot(data, index)];
     bool changed = !feeding_record_same_values(existing, &record);
     if (changed || record.flags != existing->flags) {
+        if (record.type != existing->type && data->retained.record_id == existing->id &&
+            data->birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA) {
+            data->retained = (feeding_schedule_t){0};
+        }
         if (record.stamp != existing->stamp && data->retained.record_id &&
             (existing->id == data->retained.record_id || record.stamp > data->retained.stamp)) {
             data->retained = (feeding_schedule_t){0};
@@ -657,6 +715,79 @@ static unsigned ordered_records(const feeding_data_t *data, uint32_t day, unsign
     return count;
 }
 
+// Reuse the caller's ordering buffer. A full log does not fit on the device task stack.
+feeding_recent_t feeding_recent(const feeding_data_t *data, uint32_t now,
+                                feeding_record_order_t scratch[FEEDING_CAPACITY])
+{
+    feeding_recent_t result = {0};
+    uint16_t values[FEED_PREFILL_COUNT][FEED_RECENT_MAX];
+    unsigned count = ordered_records(data, UINT32_MAX, FEED_TYPE_COUNT, scratch);
+    uint32_t newer = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const feeding_record_t *r = feeding_record_at(data, scratch[i].index);
+        if (r->stamp > now) {
+            continue;
+        }
+        if (now - r->stamp >= 7u * MOVEMENT_DAY) {
+            break;
+        }
+        // Timestamps are observations even when the volume is still pending.
+        // Coalesce simultaneous saves for timing only. Write behind the read cursor.
+        if (newer > r->stamp) {
+            scratch[result.gaps++] = (feeding_record_order_t){.stamp = newer - r->stamp};
+        }
+        newer = r->stamp;
+        unsigned both = FEED_RECORD_TYPE_CONFIRMED | FEED_RECORD_AMOUNT_CONFIRMED;
+        if (r->type < FEED_TYPE_EXPRESSED || r->type > FEED_TYPE_LIQUID || !r->ml || (r->flags & both) != both) {
+            continue;
+        }
+        unsigned k = r->type - FEED_TYPE_EXPRESSED;
+        if (result.count[k] < FEED_RECENT_MAX) {
+            unsigned pos = result.count[k]++;
+            while (pos && values[k][pos - 1] > r->ml) {
+                values[k][pos] = values[k][pos - 1];
+                --pos;
+            }
+            values[k][pos] = r->ml;
+        }
+    }
+    for (unsigned k = 0; k < FEED_PREFILL_COUNT; ++k) {
+        unsigned n = result.count[k];
+        if (n >= FEED_RECENT_MIN) {
+            result.ml[k] = (values[k][(n - 1) / 2] + values[k][n / 2] + 1u) / 2;
+        }
+    }
+    if (result.gaps >= FEED_RECENT_MIN - 1) {
+        qsort(scratch, result.gaps, sizeof(*scratch), compare_record_order);
+        unsigned seconds = scratch[(result.gaps - 1) / 2].stamp + scratch[result.gaps / 2].stamp;
+        unsigned minutes = (seconds + 60) / 120;
+        if (minutes >= FEEDING_MIN_INTERVAL && minutes <= FEEDING_MAX_INTERVAL) {
+            result.minutes = minutes;
+        }
+    }
+    // Exclude today and missing days. Never treat an unknown amount as a measured zero.
+    feeding_day_t days[7];
+    feeding_week(data, (int)(now / MOVEMENT_DAY) - 1, days);
+    unsigned entries = 0, volume = 0;
+    for (unsigned i = 0; i < 7; ++i) {
+        if (days[i].count) {
+            ++result.days;
+            entries += days[i].count;
+        }
+        if (days[i].confirmed_ml) {
+            ++result.volume_days;
+            volume += days[i].confirmed_ml;
+        }
+    }
+    if (result.days) {
+        result.average_count = (entries + result.days / 2) / result.days;
+    }
+    if (result.volume_days) {
+        result.average_ml = (volume + result.volume_days / 2) / result.volume_days;
+    }
+    return result;
+}
+
 unsigned feeding_day_records(const feeding_data_t *data, int day, feeding_record_order_t order[FEEDING_CAPACITY])
 {
     return day < 0 ? 0 : ordered_records(data, (uint32_t)day, FEED_TYPE_COUNT, order);
@@ -709,7 +840,8 @@ static uint32_t due_at(const feeding_data_t *data, uint32_t now, uint32_t *next_
         return data->retained.due;
     }
     // The interval belongs to this feeding. An age transition affects the next entry.
-    unsigned minutes = latest ? feeding_reminder_minutes(&data->settings, data->birth, true, latest->stamp) : 0;
+    unsigned minutes = latest ? feeding_reminder_minutes(&data->settings, &data->prefs, data->birth,
+                                                         latest->type, true, latest->stamp) : 0;
     uint32_t due = latest ? (minutes ? latest->stamp + minutes * 60u : 0) : data->settings.first_at;
     return movement_stamp_valid(due) ? due : 0;
 }
@@ -718,7 +850,7 @@ static uint32_t due_at(const feeding_data_t *data, uint32_t now, uint32_t *next_
 // pause) to its feed, so a restart never retroactively schedules an older record.
 void feeding_retain_schedule(feeding_data_t *draft, const feeding_data_t *saved, uint32_t now)
 {
-    if (!saved->settings.enabled || saved->birth.interval_mode != FEED_INTERVAL_AUTO_FORMULA) {
+    if (!saved->settings.enabled || !draft->settings.enabled) {
         return;
     }
     const feeding_record_t *latest = feeding_latest_through(saved, now);

@@ -115,6 +115,31 @@ static bool migrate_v01(feeding_data_t *data)
     return feeding_validate(data);
 }
 
+// Older snapshots applied the profile interval to every feed. Preserve that one
+// deadline when the actual type or a missing time would now change the schedule.
+static void migrate_active_interval(feeding_data_t *data)
+{
+    if (data->retained.record_id || !data->settings.enabled ||
+        data->birth.interval_mode != FEED_INTERVAL_AUTO_FORMULA) {
+        return;
+    }
+    const feeding_record_t *latest = feeding_latest(data);
+    if (!latest) {
+        return;
+    }
+    feeding_birth_settings_t birth = data->birth;
+    if (birth.birth_day && !birth.birth_minute) {
+        birth.birth_minute = 1; // Old firmware used midnight when the time was missing.
+    }
+    unsigned old = feeding_reminder_minutes(&data->settings, &data->prefs, birth, FEED_TYPE_POWDER, true, latest->stamp);
+    unsigned current = feeding_reminder_minutes(&data->settings, &data->prefs, data->birth,
+                                                latest->type, true, latest->stamp);
+    uint32_t due = latest->stamp + old * 60u;
+    if (old && old != current && movement_stamp_valid(due)) {
+        data->retained = (feeding_schedule_t){latest->id, latest->stamp, due};
+    }
+}
+
 esp_err_t feeding_store_open(feeding_data_t *data)
 {
     feeding_defaults(data);
@@ -131,7 +156,13 @@ esp_err_t feeding_store_open(feeding_data_t *data)
         data->next_id = initial_record_id();
         return ESP_OK;
     }
+    bool upgrading = error == ESP_OK && data->version < FEEDING_VERSION;
     // Older blobs leave the suffix initialized by feeding_defaults intact.
+    if (error == ESP_OK && size == offsetof(feeding_data_t, prefs.recent_min) &&
+        data->version == FEEDING_VERSION_WITH_PREFILLS && data->birth.interval_mode < FEED_INTERVAL_RECENT) {
+        data->version = FEEDING_VERSION;
+        size = sizeof(*data);
+    }
     if (error == ESP_OK && size == offsetof(feeding_data_t, retained) &&
         data->version == FEEDING_VERSION_WITH_DISPLAY) {
         migrate_preferences(data);
@@ -156,6 +187,9 @@ esp_err_t feeding_store_open(feeding_data_t *data)
         size = sizeof(*data);
     }
     if (error == ESP_OK && size == sizeof(*data) && feeding_validate(data)) {
+        if (upgrading) {
+            migrate_active_interval(data);
+        }
         return ESP_OK;
     }
     if (error == ESP_OK && size == SNAPSHOT_V01_SIZE && data->version == SNAPSHOT_V01 && migrate_v01(data)) {

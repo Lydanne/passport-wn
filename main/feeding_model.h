@@ -3,7 +3,8 @@
 #include "movement_log.h"
 
 enum {
-    FEEDING_VERSION = 12,
+    FEEDING_VERSION = 13,
+    FEEDING_VERSION_WITH_PREFILLS = 12,
     FEEDING_VERSION_WITH_DISPLAY = 11,
     FEEDING_VERSION_WITH_RECORD_KEYS = 10,
     FEEDING_VERSION_CENTER_ONLY = 9,
@@ -119,7 +120,7 @@ typedef struct {
 
 typedef enum {
     // Keep the stored values distinct when loading snapshots from older firmware.
-    FEED_INTERVAL_MANUAL, FEED_INTERVAL_LEGACY_PLAN, FEED_INTERVAL_AUTO_FORMULA,
+    FEED_INTERVAL_MANUAL, FEED_INTERVAL_LEGACY_PLAN, FEED_INTERVAL_AUTO_FORMULA, FEED_INTERVAL_RECENT,
     FEED_INTERVAL_MODE_COUNT,
 } feeding_interval_mode_t;
 
@@ -145,11 +146,23 @@ typedef struct {
 
 feeding_display_policy_t feeding_display_policy(feeding_display_settings_t settings);
 
-enum { FEED_PREFILL_COUNT = FEED_TYPE_LIQUID - FEED_TYPE_EXPRESSED + 1, FEED_PREFILL_AGE = UINT16_MAX };
+enum {
+    FEED_PREFILL_COUNT = FEED_TYPE_LIQUID - FEED_TYPE_EXPRESSED + 1,
+    FEED_PREFILL_AGE = UINT16_MAX, FEED_PREFILL_RECENT = UINT16_MAX - 1,
+    FEED_RECENT_MIN = 5, FEED_RECENT_MAX = 20,
+};
+
+typedef struct {
+    unsigned count[FEED_PREFILL_COUNT], ml[FEED_PREFILL_COUNT];
+    unsigned gaps, minutes;
+    unsigned days, volume_days, average_count, average_ml;
+} feeding_recent_t;
 
 typedef struct {
     uint16_t ml[FEED_PREFILL_COUNT]; // Expressed, powder, liquid. Zero leaves the amount blank.
     uint8_t milk_type, mixed_type;
+    uint16_t recent_min; // Explicitly accepted interval, never a live prediction.
+    uint8_t stage[2], stage_ml[2]; // Powder and liquid. Only valid for the selected stage.
 } feeding_preferences_t;
 
 typedef struct {
@@ -232,16 +245,23 @@ feeding_plan_t feeding_preparation_for_save(uint8_t water_c, uint8_t basis);
 bool feeding_preparation_applies(const feeding_plan_t *preparation,
                                 const feeding_settings_t *settings, feeding_age_t age);
 feeding_guide_t feeding_guide(const feeding_settings_t *settings, feeding_age_t age);
+typedef struct {
+    unsigned min_times, max_times, min_ml, max_ml;
+} feeding_daily_t;
+
+feeding_daily_t feeding_daily_reference(const feeding_settings_t *settings, feeding_age_t age);
 feeding_amount_range_t feeding_general_amount_per_feed(feeding_guide_t guide);
 feeding_type_t feeding_resolve_type(const feeding_settings_t *settings, const feeding_preferences_t *prefs,
                                     feeding_type_t selected);
 unsigned feeding_prefill_ml(const feeding_settings_t *settings, const feeding_preferences_t *prefs,
-                            feeding_type_t type, feeding_age_t age);
+                            feeding_type_t type, feeding_age_t age, const feeding_recent_t *recent);
 uint8_t feeding_recommended_keys(const feeding_settings_t *settings);
 unsigned feeding_interval_minutes(const feeding_settings_t *settings, feeding_birth_settings_t birth,
                                   bool clock_valid, uint32_t now);
-unsigned feeding_reminder_minutes(const feeding_settings_t *settings, feeding_birth_settings_t birth,
-                                  bool clock_valid, uint32_t now);
+unsigned feeding_reminder_minutes(const feeding_settings_t *settings, const feeding_preferences_t *prefs,
+                                  feeding_birth_settings_t birth, feeding_type_t type, bool clock_valid, uint32_t now);
+feeding_recent_t feeding_recent(const feeding_data_t *data, uint32_t now,
+                                feeding_record_order_t scratch[FEEDING_CAPACITY]);
 const feeding_record_t *feeding_record_at(const feeding_data_t *data, unsigned index);
 const feeding_record_t *feeding_find_record(const feeding_data_t *data, uint64_t id, unsigned *index);
 const feeding_record_t *feeding_latest(const feeding_data_t *data);

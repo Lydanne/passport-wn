@@ -211,6 +211,18 @@ int main(void)
     feeding_alarm_t alarm;
     feeding_alarm_rebase(&alarm, &data, true, 300);
     assert(alarm.armed && alarm.due == 7400 && data.prefs.ml[0] == 112);
+    flash_size = 20768;
+    assert(feeding_store_open(&data) == ESP_ERR_INVALID_STATE);
+    flash_data.version = FEEDING_VERSION_WITH_PREFILLS;
+    assert(feeding_store_open(&data) == ESP_OK && data.version == FEEDING_VERSION);
+    assert(data.prefs.ml[0] == 112 && !data.prefs.recent_min && data.retained.due == 7400);
+    data.prefs.ml[1] = FEED_PREFILL_RECENT;
+    data.prefs.recent_min = 195;
+    data.birth.interval_mode = FEED_INTERVAL_RECENT;
+    data.prefs.stage[1] = FEED_GUIDE_FORMULA_MONTH_ONE;
+    data.prefs.stage_ml[1] = 112;
+    assert(feeding_store_save(&data) == ESP_OK && feeding_store_open(&data) == ESP_OK);
+    assert(data.prefs.recent_min == 195 && data.prefs.stage_ml[1] == 112 && data.prefs.ml[1] == FEED_PREFILL_RECENT);
     data.prefs.ml[0] = FEED_PREFILL_AGE;
     assert(!feeding_validate(&data));
     data.prefs.ml[0] = 112;
@@ -228,6 +240,17 @@ int main(void)
     data.display.power_save = 2;
     assert(!feeding_validate(&data));
 
+    // An existing pre-upgrade reminder for nursing still fires once.
+    feeding_defaults(&flash_data);
+    flash_data.birth = (feeding_birth_settings_t){.birth_day = 1, .birth_minute = 1,
+                                                   .interval_mode = FEED_INTERVAL_AUTO_FORMULA};
+    assert(feeding_append(&flash_data, (feeding_record_t){.type = FEED_TYPE_NURSING, .stamp = 600}));
+    flash_data.version = FEEDING_VERSION_WITH_PREFILLS;
+    flash_size = 20768;
+    assert(feeding_store_open(&data) == ESP_OK && data.retained.due == 7800);
+    assert(feeding_append(&data, (feeding_record_t){.type = FEED_TYPE_NURSING, .stamp = 8100}));
+    feeding_alarm_rebase(&alarm, &data, true, 8100);
+    assert(!alarm.due);
     seed_v01_snapshot();
     flash_data.version = 4;
     assert(feeding_store_open(&data) == ESP_ERR_INVALID_STATE);

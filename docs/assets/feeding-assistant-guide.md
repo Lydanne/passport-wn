@@ -117,7 +117,7 @@ the full date and time. Once entered, the baby's age appears on Home.
 
    - **Feeding Mode**. Press OK to edit and Up or Down to select the daily pattern. Breastfeeding defaults to direct nursing or expressed milk. Formula feeding follows the selected product. For mixed feeding, choose the most frequent entry type. A single feed combining different types counts once. Special feeding disables age-based references. Formula Preparation appears only for powdered formula without special feeding.
    - **Home Buttons**. Assign a type or Follow Default to each button. Check the effective action under the options. Duplicate assignments are allowed. Applying recommended buttons changes all three only after saving. Updates preserve your existing buttons.
-   - **Volume Prefill**. Press OK to cycle between blank and fixed. Powdered and ready-to-feed formula also support age-based amounts, left blank when unavailable. For fixed amounts, edit the next row from 1 to 999 mL. Hold Up or Down for faster changes. Each entry uses its own type's setting. Nursing and combined feeds stay blank. Updates transfer an old fixed amount only to an identifiable bottle type.
+   - **Volume Prefill**. Press OK to cycle through blank, recent and fixed. Powdered and ready-to-feed formula also support age-based amounts, left blank when unavailable. For fixed amounts, edit the next row from 1 to 999 mL. Hold Up or Down for faster changes. Each entry uses its own type's setting. Nursing and combined feeds stay blank. Updates transfer an old fixed amount only to an identifiable bottle type.
 
    When a feeding mode change affects age-based reminders, check the current reminder and the next entry before saving. If no age-based interval applies, press OK on the second row to switch between pausing and using the fallback. Confirm Save preserves the existing deadline across restarts after clock sync. The new rule starts with the next feed. Past entries stay unchanged.
 3. Choose Save Settings to apply edits on the current page. Holding OK returns directly if values are unchanged or restored.
@@ -129,6 +129,15 @@ the full date and time. Once entered, the baby's age appears on Home.
    `http://192.168.4.1`. The device saves the phone's local time automatically,
    closes the hotspot and returns to the previous page without confirmation.
    You can also edit the date and time directly on that page and save.
+
+## Age reference and recent habits
+
+![Age reference, daily totals, stage prefills, recent volumes and reminder intervals](feeding-assistant/age-settings.png)
+
+- In Settings → Baby and Records → Age Reference, compare general ranges and recent medians. Press OK on Recent Volume to switch milk types. Open Daily Reference and Sources to see daily ranges, averages and the next stage. Use ranges for context only. Complete clock sync and birth time when prompted.
+- In Volume Prefill, Recent takes up to 20 of the latest entries of the same type in the past seven days. Both type and volume must be confirmed. At least five eligible entries are needed for the median. Pending prefills do not contribute. Age-Based starts at the low end of the range for review. Edit the next row within that range. The setting only applies to that stage. Missing ranges leave volume blank. Special feeding disables age-based guidance.
+- Average count covers logged days in the previous seven calendar days, excluding today. Average confirmed volume includes only days with a confirmed volume. Missing or pending entries can leave totals incomplete. Daily ranges come from the [national assessment guide](https://wjw.fujian.gov.cn/xxgk/fgwj/gjwj/202502/t20250211_6713572.htm) and the CDC sources below. Unavailable ranges are marked as unavailable.
+- In Settings → Feeding Reminders, select Recent Pattern. The median interval uses consecutive feeds across all types in the last seven days, with at least five distinct times. Press OK on Recent Median and save. Values outside the supported interval cannot be selected. The interval stays fixed until you explicitly select and save another value. Changing intervals keeps a pending reminder. Turning reminders off cancels it.
 
 ## Display and power saving
 
@@ -180,7 +189,7 @@ with sample records.
 Fixed intervals are the default. The age-based mode applies to full-term
 babies who receive only infant formula. The reminder for a feed uses the
 baby's age at that feeding time, so a later age transition keeps that
-reminder's deadline. The Next Entry row shows its interval. Highlight it to see
+reminder's deadline. The Formula Entry row shows the interval for formula feeds. Nursing, expressed milk, combined and unknown entries use the fallback or pause. Age-based timing in the first three days requires a birth time. Highlight Formula Entry to see
 the requirements or the reason an age-based interval is unavailable. Where
 an age-based interval does not apply, choose to pause new reminders or use
 a fallback interval that you set.
@@ -209,7 +218,7 @@ For full-term babies fed only formula, first-week single-feed examples change
 at 24, 48, 72, and 168 hours after birth. Enter the birth hour and minute to see
 the applicable range. [Westmead Hospital’s bottle-feeding guide, page 2](https://www.nsw.gov.au/sites/default/files/noindex/2026-06/infant-formula-and-bottle-feeding-fact-sheet.pdf#page=2)
 
-General sources were checked on 2026-12-07. The CDC supplies early formula timing. Westmead Hospital supplies the first-week single-feed examples. The American Academy of Pediatrics supplies the end-of-first-month example. The Chinese National Health Commission's assessment guide gives daily milk references at defined age checkpoints, with no interpolation. [CDC breastfeeding](https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/how-much-and-how-often.html) · [CDC formula feeding](https://www.cdc.gov/infant-toddler-nutrition/formula-feeding/how-much-and-how-often.html) · [AAP formula feeding](https://www.healthychildren.org/English/ages-stages/baby/formula-feeding/Pages/amount-and-schedule-of-formula-feedings.aspx) · [Chinese National Health Commission assessment guide](https://www.urumqi.gov.cn/wlmqs/c119302/202503/46a1252c2d0e49ab9eeffe6665107d43/files/3.%E5%9B%BD%E5%AE%B6%E5%8D%AB%E7%94%9F%E5%81%A5%E5%BA%B7%E5%A7%94%E5%8A%9E%E5%85%AC%E5%8E%85%E5%85%B3%E4%BA%8E%E5%8D%B0%E5%8F%91%E5%A9%B4%E5%B9%BC%E5%84%BF%E8%90%A5%E5%85%BB%E5%96%82%E5%85%BB%E8%AF%84%E4%BC%B0%E6%9C%8D%E5%8A%A1%E6%8C%87%E5%8D%97%EF%BC%88%E8%AF%95%E8%A1%8C%EF%BC%89%E7%9A%84%E9%80%9A%E7%9F%A5.pdf) · [CDC hunger and fullness cues](https://www.cdc.gov/infant-toddler-nutrition/mealtime/signs-your-child-is-hungry-or-full.html) · [Review of stomach-capacity models](https://pubmed.ncbi.nlm.nih.gov/18436972/)
+The CDC supplies early formula timing. Westmead Hospital supplies the first-week single-feed examples. The American Academy of Pediatrics supplies the end-of-first-month example. The Chinese National Health Commission's assessment guide gives daily milk references at defined age checkpoints, with no interpolation. [CDC breastfeeding](https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/how-much-and-how-often.html) · [CDC formula feeding](https://www.cdc.gov/infant-toddler-nutrition/formula-feeding/how-much-and-how-often.html) · [AAP formula feeding](https://www.healthychildren.org/English/ages-stages/baby/formula-feeding/Pages/amount-and-schedule-of-formula-feedings.aspx) · [Chinese National Health Commission assessment guide](https://www.urumqi.gov.cn/wlmqs/c119302/202503/46a1252c2d0e49ab9eeffe6665107d43/files/3.%E5%9B%BD%E5%AE%B6%E5%8D%AB%E7%94%9F%E5%81%A5%E5%BA%B7%E5%A7%94%E5%8A%9E%E5%85%AC%E5%8E%85%E5%85%B3%E4%BA%8E%E5%8D%B0%E5%8F%91%E5%A9%B4%E5%B9%BC%E5%84%BF%E8%90%A5%E5%85%BB%E5%96%82%E5%85%BB%E8%AF%84%E4%BC%B0%E6%9C%8D%E5%8A%A1%E6%8C%87%E5%8D%97%EF%BC%88%E8%AF%95%E8%A1%8C%EF%BC%89%E7%9A%84%E9%80%9A%E7%9F%A5.pdf) · [CDC hunger and fullness cues](https://www.cdc.gov/infant-toddler-nutrition/mealtime/signs-your-child-is-hungry-or-full.html) · [Review of stomach-capacity models](https://pubmed.ncbi.nlm.nih.gov/18436972/)
 
 1. For powdered formula, open Settings → Baby and Records → Formula Preparation.
    Press OK on the mixing water temperature and adjust it with Up or Down.

@@ -32,7 +32,7 @@ typedef enum {
     PAGE_HOME, PAGE_MENU, PAGE_NOISE, PAGE_WEEK, PAGE_TODAY, PAGE_HISTORY, PAGE_RECORD, PAGE_RETRY,
     PAGE_SETTINGS, PAGE_SETTINGS_GROUP, PAGE_CLOCK, PAGE_FIRST, PAGE_RECORD_TIME, PAGE_UNDO,
     PAGE_REFERENCE, PAGE_PREPARATION, PAGE_TRANSFER, PAGE_HOURS,
-    PAGE_BIRTH, PAGE_BIRTH_GUIDE, PAGE_BIRTH_CONFIRM, PAGE_CLEAR_RECORDS, PAGE_EDIT_EXIT, PAGE_SCHEDULE,
+    PAGE_BIRTH, PAGE_BIRTH_GUIDE, PAGE_BIRTH_CONFIRM, PAGE_CLEAR_RECORDS, PAGE_EDIT_EXIT, PAGE_SCHEDULE, PAGE_AGE, PAGE_DAILY,
 } page_t;
 
 enum {
@@ -44,11 +44,11 @@ typedef enum {
 } settings_group_t;
 
 enum {
-    SET_BIRTH, SET_PROFILE, SET_KEYS, SET_PREFILL, SET_PREPARATION,
+    SET_BIRTH, SET_PROFILE, SET_KEYS, SET_PREFILL, SET_AGE, SET_PREPARATION,
     SET_PATTERN, SET_FORMULA, SET_DEFAULT_TYPE, SET_SPECIAL,
     SET_UP_RECORD, SET_CENTER_RECORD, SET_DOWN_RECORD, SET_RECOMMEND,
     SET_EXPRESSED, SET_POWDER, SET_LIQUID, SET_EXPRESSED_ML, SET_POWDER_ML, SET_LIQUID_ML,
-    SET_ENABLED, SET_FIRST, SET_INTERVAL_MODE, SET_ACTIVE_INTERVAL, SET_FALLBACK, SET_INTERVAL, SET_VOLUME,
+    SET_ENABLED, SET_FIRST, SET_INTERVAL_MODE, SET_ACTIVE_INTERVAL, SET_RECENT_INTERVAL, SET_FALLBACK, SET_INTERVAL, SET_VOLUME,
     SET_CLOCK, SET_THEME, SET_POWER_SAVE, SET_BRIGHTNESS, SET_SCREEN_TIMEOUT,
     SET_RECORD_SOUND, SET_RECORD_GUARD, SET_CLEAR_RECORDS, SET_SAVE,
     SET_ITEMS,
@@ -111,6 +111,7 @@ static uint32_t s_initial_minute;
 static bool s_date_clear, s_preparation_clear;
 static unsigned s_focus, s_history_focus, s_clock_back_focus;
 static feeding_preferences_t s_prefs;
+static feeding_type_t s_age_type;
 static uint16_t s_fixed_draft[FEED_PREFILL_COUNT];
 enum { FIXED_UNSET = FEEDING_MAX_ML + 1 }; // Draft only. Never written to flash.
 static struct {
@@ -250,12 +251,18 @@ static void acknowledge(void)
     stop_alarm();
 }
 
+static unsigned next_interval(bool valid, uint32_t now)
+{
+    return feeding_reminder_minutes(&s_data.settings, &s_data.prefs, s_data.birth,
+                                    feeding_record_type(&s_data.settings), valid, now);
+}
+
 static void rebase_alarm(int64_t at)
 {
     uint32_t stamp = 0;
     bool valid = clock_at(at, &stamp);
     uint32_t previous_due = s_alarm.due;
-    s_alarm_interval = feeding_reminder_minutes(&s_data.settings, s_data.birth, valid, stamp);
+    s_alarm_interval = next_interval(valid, stamp);
     feeding_alarm_rebase(&s_alarm, &s_data, valid, stamp);
     if (previous_due != s_alarm.due) {
         stop_alarm();
@@ -287,7 +294,7 @@ static bool poll_alarm(int64_t at)
         rebase_alarm(at);
         interval_changed = true;
     } else if (s_data.birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA && s_now >= next_birth_day(previous)) {
-        unsigned minutes = feeding_reminder_minutes(&s_data.settings, s_data.birth, true, s_now);
+        unsigned minutes = next_interval(true, s_now);
         interval_changed = s_alarm_interval != minutes;
         s_alarm_interval = minutes;
     }
@@ -500,7 +507,7 @@ static feeding_web_result_t change_web_record(feeding_web_request_t *request, in
         if (adding && !(fields & FEED_WEB_FIELD_TIME)) {
             record.stamp = stamp;
         }
-        change_schedule = adding || record.stamp != current->stamp;
+        change_schedule = adding || record.stamp != current->stamp || record.type != current->type;
         if (change_schedule && record.stamp > stamp) {
             return FEED_WEB_FUTURE;
         }
@@ -892,8 +899,8 @@ static void save_record_edit(page_position_t destination, uint32_t stamp, int64_
         notify("校时后返回保存", at);
         return;
     }
-    bool changes_schedule = saved->stamp != record.stamp;
-    if (changes_schedule && record.stamp > current) {
+    bool changes_schedule = saved->stamp != record.stamp || saved->type != record.type;
+    if (saved->stamp != record.stamp && record.stamp > current) {
         notify("核对设备和记录时间", at);
         return;
     }
@@ -996,7 +1003,12 @@ static void record_now(feeding_type_t selected, int64_t input_at, int64_t now)
         notify("请先设置喂养方式", now);
         return;
     }
-    unsigned ml = feeding_prefill_ml(&s_data.settings, &s_data.prefs, type, age);
+    feeding_recent_t recent = {0};
+    if (type >= FEED_TYPE_EXPRESSED && type <= FEED_TYPE_LIQUID &&
+        s_data.prefs.ml[type - FEED_TYPE_EXPRESSED] == FEED_PREFILL_RECENT) {
+        recent = feeding_recent(&s_data, stamp, s_record_order);
+    }
+    unsigned ml = feeding_prefill_ml(&s_data.settings, &s_data.prefs, type, age, &recent);
     bool default_type = selected == FEED_TYPE_UNKNOWN;
     feeding_record_t *draft = s_alarm_prompt == FEED_ALARM_PROMPT_NONE ? &s_new_record : &s_alarm_record;
     *draft = (feeding_record_t){
@@ -1063,11 +1075,16 @@ static void open_settings_group(settings_group_t group)
     s_birth = s_data.birth;
     s_prefs = s_data.prefs;
     for (unsigned i = 0; i < FEED_PREFILL_COUNT; ++i) {
-        s_fixed_draft[i] = s_prefs.ml[i] == FEED_PREFILL_AGE ? 0 : s_prefs.ml[i];
+        s_fixed_draft[i] = s_prefs.ml[i] > FEEDING_MAX_ML ? 0 : s_prefs.ml[i];
     }
     s_record_silent = s_data.record_silent;
     s_record_guard_disabled = s_data.record_guard_disabled;
     go(PAGE_SETTINGS_GROUP, first[group]);
+}
+
+static feeding_guide_t draft_guide(void)
+{
+    return feeding_guide(&s_settings, feeding_birth_age(s_birth, s_clock_ready, s_now));
 }
 
 static bool setting_visible(unsigned field)
@@ -1079,13 +1096,16 @@ static bool setting_visible(unsigned field)
     case SET_POWDER_ML:
     case SET_LIQUID_ML: {
         unsigned ml = s_prefs.ml[field - SET_EXPRESSED_ML];
-        return ml && ml != FEED_PREFILL_AGE;
+        return (ml && ml <= FIXED_UNSET) ||
+               (ml == FEED_PREFILL_AGE && feeding_general_amount_per_feed(draft_guide()).max_ml);
     }
     case SET_PREPARATION: return feeding_uses_powder(&s_settings) && !s_settings.special;
     case SET_FIRST: return s_settings.enabled && !s_data.count;
     case SET_INTERVAL_MODE:
     case SET_VOLUME: return s_settings.enabled;
+    case SET_RECENT_INTERVAL: return s_settings.enabled && s_birth.interval_mode == FEED_INTERVAL_RECENT;
     case SET_ACTIVE_INTERVAL:
+        return s_settings.enabled && (automatic || s_birth.interval_mode == FEED_INTERVAL_RECENT);
     case SET_FALLBACK: return s_settings.enabled && automatic;
     case SET_INTERVAL: return s_settings.enabled &&
                               (s_birth.interval_mode == FEED_INTERVAL_MANUAL ||
@@ -1096,14 +1116,14 @@ static bool setting_visible(unsigned field)
 
 static unsigned settings_fields(unsigned fields[SET_ITEMS])
 {
-    static const unsigned feeding[] = {SET_BIRTH, SET_PROFILE, SET_KEYS, SET_PREFILL, SET_PREPARATION};
+    static const unsigned feeding[] = {SET_BIRTH, SET_PROFILE, SET_AGE, SET_KEYS, SET_PREFILL, SET_PREPARATION};
     static const unsigned profile[] = {SET_PATTERN, SET_FORMULA, SET_DEFAULT_TYPE, SET_SPECIAL};
     static const unsigned keys[] = {SET_UP_RECORD, SET_CENTER_RECORD, SET_DOWN_RECORD, SET_RECOMMEND};
     static const unsigned prefill[] = {
         SET_EXPRESSED, SET_EXPRESSED_ML, SET_POWDER, SET_POWDER_ML, SET_LIQUID, SET_LIQUID_ML,
     };
     static const unsigned reminder[] = {
-        SET_ENABLED, SET_INTERVAL_MODE, SET_ACTIVE_INTERVAL, SET_FALLBACK, SET_INTERVAL, SET_FIRST, SET_VOLUME,
+        SET_ENABLED, SET_INTERVAL_MODE, SET_ACTIVE_INTERVAL, SET_RECENT_INTERVAL, SET_FALLBACK, SET_INTERVAL, SET_FIRST, SET_VOLUME,
     };
     static const unsigned device[] = {
         SET_CLOCK, SET_THEME, SET_POWER_SAVE, SET_BRIGHTNESS, SET_SCREEN_TIMEOUT,
@@ -1286,6 +1306,7 @@ static bool reminder_rule_changed(void)
     return s_settings.enabled != s_data.settings.enabled ||
            s_birth.interval_mode != s_data.birth.interval_mode ||
            s_settings.interval_min != s_data.settings.interval_min ||
+           s_prefs.recent_min != s_data.prefs.recent_min ||
            s_settings.use_fixed_fallback != s_data.settings.use_fixed_fallback;
 }
 
@@ -1313,6 +1334,11 @@ static void save_settings(page_position_t destination, int64_t at)
     }
     uint32_t now = 0;
     bool valid = clock_at(at, &now);
+    if (s_birth.interval_mode == FEED_INTERVAL_RECENT && !s_prefs.recent_min) {
+        go(PAGE_SETTINGS_GROUP, SET_RECENT_INTERVAL);
+        notify("请先确认近期间隔", at);
+        return;
+    }
     if (s_settings_group == SETTINGS_KEYS && !feeding_resolve_type(&s_settings, &s_prefs, FEED_TYPE_UNKNOWN)) {
         for (unsigned i = 0; i < FEED_KEY_COUNT; ++i) {
             if (feeding_key_type(s_record_keys, i) == FEED_TYPE_UNKNOWN) {
@@ -1346,17 +1372,21 @@ static void save_settings(page_position_t destination, int64_t at)
     s_write = s_data;
     s_write.settings = s_settings;
     s_write.prefs = s_prefs;
+    s_write.birth = s_birth;
     if (s_settings_group == SETTINGS_PROFILE) {
         if (s_page == PAGE_SCHEDULE && !feeding_interval_minutes(&s_settings, s_birth, true, now)) {
             s_write.settings.use_fixed_fallback = s_schedule.fallback;
         }
         feeding_retain_schedule(&s_write, &s_data, valid ? now : UINT32_MAX);
     } else if (s_settings_group == SETTINGS_REMINDER && reminder_rule_changed()) {
-        s_write.retained = (feeding_schedule_t){0};
+        if (s_settings.enabled && (s_alarm.armed || s_birth.interval_mode == FEED_INTERVAL_RECENT)) {
+            feeding_retain_schedule(&s_write, &s_data, valid ? now : UINT32_MAX);
+        } else {
+            s_write.retained = (feeding_schedule_t){0};
+        }
     }
     s_write.display = s_display_settings;
     s_write.record_keys = s_record_keys;
-    s_write.birth = s_birth;
     s_write.record_silent = s_record_silent;
     s_write.record_guard_disabled = s_record_guard_disabled;
     if (!persist()) {
@@ -1385,14 +1415,27 @@ static void clear_records(int64_t at)
 static void adjust_settings(int direction, int step)
 {
     switch (s_focus) {
-    case SET_ENABLED: s_settings.enabled ^= 1; break;
-    case SET_FALLBACK: s_settings.use_fixed_fallback ^= 1; break;
-    case SET_INTERVAL_MODE:
-        s_birth.interval_mode = s_birth.interval_mode == FEED_INTERVAL_LEGACY_PLAN
-                              ? (direction > 0 ? FEED_INTERVAL_AUTO_FORMULA : FEED_INTERVAL_MANUAL)
-                              : (s_birth.interval_mode == FEED_INTERVAL_MANUAL
-                                 ? FEED_INTERVAL_AUTO_FORMULA : FEED_INTERVAL_MANUAL);
+    case SET_ENABLED:
+        s_settings.enabled ^= 1;
+        if (!s_settings.enabled && s_birth.interval_mode == FEED_INTERVAL_RECENT && !s_prefs.recent_min) {
+            s_birth.interval_mode = s_data.birth.interval_mode;
+            s_prefs.recent_min = s_data.prefs.recent_min;
+        }
         break;
+    case SET_FALLBACK: s_settings.use_fixed_fallback ^= 1; break;
+    case SET_INTERVAL_MODE: {
+        static const uint8_t modes[] = {FEED_INTERVAL_MANUAL, FEED_INTERVAL_AUTO_FORMULA, FEED_INTERVAL_RECENT};
+        int index = s_birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA ? 1 :
+                    s_birth.interval_mode == FEED_INTERVAL_RECENT ? 2 : 0;
+        s_birth.interval_mode = s_birth.interval_mode == FEED_INTERVAL_LEGACY_PLAN && direction < 0
+                              ? FEED_INTERVAL_MANUAL : modes[wrap(index, direction, 0, 2)];
+        if (s_birth.interval_mode != FEED_INTERVAL_RECENT || s_data.birth.interval_mode == FEED_INTERVAL_RECENT) {
+            s_prefs.recent_min = s_data.prefs.recent_min;
+        } else {
+            s_prefs.recent_min = 0;
+        }
+        break;
+    }
     case SET_INTERVAL:
         s_settings.interval_min = adjust(s_settings.interval_min, step, FEEDING_MIN_INTERVAL, FEEDING_MAX_INTERVAL);
         break;
@@ -1432,6 +1475,22 @@ static void adjust_settings(int direction, int step)
     case SET_POWDER_ML:
     case SET_LIQUID_ML: {
         unsigned i = s_focus - SET_EXPRESSED_ML;
+        if (s_prefs.ml[i] == FEED_PREFILL_AGE && i) {
+            feeding_guide_t stage = draft_guide();
+            feeding_amount_range_t range = feeding_general_amount_per_feed(stage);
+            if (range.max_ml) {
+                unsigned k = i - 1;
+                unsigned old = s_prefs.stage[k] == stage ? s_prefs.stage_ml[k] : range.min_ml;
+                unsigned ml = adjust(old, step, range.min_ml, range.max_ml);
+                s_prefs.stage[k] = ml == range.min_ml ? 0 : stage;
+                s_prefs.stage_ml[k] = ml == range.min_ml ? 0 : ml;
+                if (s_data.prefs.stage[k] != stage && ml == range.min_ml) {
+                    s_prefs.stage[k] = s_data.prefs.stage[k];
+                    s_prefs.stage_ml[k] = s_data.prefs.stage_ml[k];
+                }
+            }
+            break;
+        }
         s_fixed_draft[i] = adjust(s_fixed_draft[i], step, 1, FEEDING_MAX_ML);
         s_prefs.ml[i] = s_fixed_draft[i];
         break;
@@ -1441,14 +1500,17 @@ static void adjust_settings(int direction, int step)
     case SET_LIQUID: {
         unsigned i = s_focus - SET_EXPRESSED;
         uint16_t ml = s_prefs.ml[i];
-        if (!ml && i) {
+        if (!ml) {
+            s_prefs.ml[i] = FEED_PREFILL_RECENT;
+        } else if (ml == FEED_PREFILL_RECENT && i) {
             s_prefs.ml[i] = FEED_PREFILL_AGE;
-        } else if (ml && ml != FEED_PREFILL_AGE) {
+        } else if (ml <= FIXED_UNSET) {
             s_prefs.ml[i] = 0;
         } else {
             if (!s_fixed_draft[i]) {
+                feeding_recent_t recent = s_clock_ready ? feeding_recent(&s_data, s_now, s_record_order) : (feeding_recent_t){0};
                 s_fixed_draft[i] = feeding_prefill_ml(&s_settings, &s_prefs, FEED_TYPE_EXPRESSED + i,
-                                                       feeding_birth_age(s_birth, s_clock_ready, s_now));
+                                                       feeding_birth_age(s_birth, s_clock_ready, s_now), &recent);
             }
             s_prefs.ml[i] = s_fixed_draft[i] ? s_fixed_draft[i] : FIXED_UNSET;
         }
@@ -1646,6 +1708,8 @@ static unsigned rows_on_page(void)
     case PAGE_MENU: return MENU_ITEMS;
     case PAGE_NOISE: return s_noise_until ? NOISE_TIMER : NOISE_ITEMS;
     case PAGE_SETTINGS: return SETTINGS_GROUP_COUNT;
+    case PAGE_AGE:
+    case PAGE_DAILY: return 7;
     case PAGE_SCHEDULE: return SCHEDULE_ITEMS;
     case PAGE_EDIT_EXIT: return EDIT_EXIT_ITEMS;
     case PAGE_CLEAR_RECORDS: return CLEAR_ITEMS;
@@ -1699,6 +1763,8 @@ static void back(int64_t now)
         break;
     case PAGE_RECORD: leave_record_editor((page_position_t){PAGE_HISTORY, 0}); break;
     case PAGE_SETTINGS: go(PAGE_MENU, MENU_SETTINGS); break;
+    case PAGE_AGE: go(PAGE_SETTINGS_GROUP, SET_AGE); break;
+    case PAGE_DAILY: go(PAGE_AGE, 6); break;
     case PAGE_SCHEDULE: go(PAGE_SETTINGS_GROUP, s_schedule.focus); break;
     case PAGE_EDIT_EXIT: resume_editor(); break;
     case PAGE_BIRTH_GUIDE: skip_birth_guide(false, now); break;
@@ -1859,6 +1925,16 @@ static void choose_field(int64_t now)
     case PAGE_MENU:
         menu_action(now);
         return;
+    case PAGE_AGE:
+        if (s_focus == 4) {
+            s_age_type = wrap(s_age_type, 1, FEED_TYPE_EXPRESSED, FEED_TYPE_LIQUID);
+        } else {
+            go(PAGE_DAILY, 0);
+        }
+        return;
+    case PAGE_DAILY:
+        go(PAGE_AGE, 6);
+        return;
     case PAGE_SCHEDULE:
         if (s_focus == SCHEDULE_SAVE) {
             save_settings(s_schedule.destination, now);
@@ -1923,6 +1999,25 @@ static void choose_field(int64_t now)
     case PAGE_SETTINGS_GROUP:
         if (s_focus >= SET_PROFILE && s_focus <= SET_PREFILL) {
             open_settings_group(SETTINGS_PROFILE + s_focus - SET_PROFILE);
+            return;
+        }
+        if (s_focus == SET_AGE) {
+            s_age_type = feeding_resolve_type(&s_settings, &s_prefs, FEED_TYPE_UNKNOWN);
+            if (s_age_type < FEED_TYPE_EXPRESSED || s_age_type > FEED_TYPE_LIQUID) {
+                s_age_type = FEED_TYPE_EXPRESSED;
+            }
+            go(PAGE_AGE, 0);
+            return;
+        }
+        if (s_focus == SET_RECENT_INTERVAL) {
+            feeding_recent_t recent = s_clock_ready ? feeding_recent(&s_data, s_now, s_record_order) : (feeding_recent_t){0};
+            if (recent.minutes) {
+                s_prefs.recent_min = recent.minutes;
+                notify("已选用，保存后生效", now);
+            } else {
+                notify(!s_clock_ready ? "请先校时" : recent.gaps < FEED_RECENT_MIN - 1 ?
+                       "近七天需五次记录" : "间隔超出设置范围", now);
+            }
             return;
         }
         if (s_focus == SET_RECOMMEND) {
@@ -2275,7 +2370,142 @@ static const char *auto_interval_hint(const feeding_settings_t *settings, feedin
     if (settings->formula_type == FEED_TYPE_UNKNOWN) {
         return "请选择配方产品";
     }
-    return "当前年龄无自动间隔";
+    feeding_age_t age = feeding_birth_age(birth, s_clock_ready, s_now);
+    return !age.time_known && age.days < 3 ? "请补填出生时分" : "当前年龄无自动间隔";
+}
+
+static void age_text(char *value, size_t size, feeding_age_t age)
+{
+    if (!age.known) {
+        snprintf(value, size, "待补充");
+    } else if (!age.days && age.time_known) {
+        snprintf(value, size, "%u时%u分", age.minutes / 60, age.minutes % 60);
+    } else if (!age.months) {
+        snprintf(value, size, "%u天", age.days);
+    } else {
+        snprintf(value, size, "%u月%u天", age.months, age.days_in_current_month);
+    }
+}
+
+static const char *stage_name(feeding_age_t age)
+{
+    if (!age.known) return "待补充";
+    if (!age.months) return age.days < 7 ? "出生首周" : "未满月";
+    if (age.months == 1) return "满月期";
+    if (age.months < 6) return "未满六月龄";
+    if (age.months < 12) return "未满周岁";
+    return age.months <= FEEDING_MAX_AGE ? "已满周岁" : "超出参考";
+}
+
+static void view_age_summary(feeding_view_t *view, char detail[48])
+{
+    static const char *const overview[] = {
+        "宝宝年龄", "当前阶段", "单次参考", "间隔参考", "近期常用", "近期间隔", "每日参考与来源",
+    };
+    static const char *const daily[] = {
+        "次数参考", "全天参考", "日均笔数", "日均确认量", "下一阶段", "单次来源", "每日来源",
+    };
+    bool second = s_page == PAGE_DAILY;
+    view->title = second ? "每日参考" : "按龄参考";
+    row_names(view, second ? daily : overview, rows_on_page());
+    feeding_age_t age = feeding_birth_age(s_data.birth, s_clock_ready, s_now);
+    feeding_guide_t guide = feeding_guide(&s_data.settings, age);
+    feeding_amount_range_t range = feeding_general_amount_per_feed(guide);
+    feeding_recent_t recent = s_clock_ready ? feeding_recent(&s_data, s_now, s_record_order) : (feeding_recent_t){0};
+    feeding_ui_row_t *rows = view->rows;
+    size_t size = sizeof(rows[0].value);
+    view->footer = second ? "OK键 返回按龄参考" : "OK键 查看每日参考";
+    view->subtitle = !age.known ? birth_age_hint(s_data.birth) :
+                     s_data.settings.special ? "特殊喂养请遵医嘱" : "通用参考，按饥饱信号喂";
+    if (!second) {
+        age_text(rows[0].value, size, age);
+        value_text(view, 1, stage_name(age));
+        if (range.max_ml) {
+            snprintf(rows[2].value, size, "%u–%u mL", range.min_ml, range.max_ml);
+        } else {
+            value_text(view, 2, "暂无");
+        }
+        feeding_birth_settings_t birth = s_data.birth;
+        birth.interval_mode = FEED_INTERVAL_AUTO_FORMULA;
+        unsigned interval = feeding_interval_minutes(&s_data.settings, birth, s_clock_ready, s_now);
+        value_text(view, 3, interval == 120 ? "2–3小时" : interval == 180 ? "3–4小时" : "暂无");
+        unsigned i = s_age_type - FEED_TYPE_EXPRESSED;
+        if (recent.ml[i]) {
+            value_amount(view, 4, recent.ml[i]);
+        } else {
+            value_text(view, 4, "样本不足");
+        }
+        if (recent.minutes) {
+            snprintf(rows[5].value, size, "%u 分钟", recent.minutes);
+        } else {
+            value_text(view, 5, recent.gaps < FEED_RECENT_MIN - 1 ? "样本不足" : "超出范围");
+        }
+        snprintf(detail, 48, "%s · 近七天 %u 笔", feeding_ui_type(s_age_type), recent.count[i]);
+        view->subtitle_detail = detail;
+        if (s_focus == 4) {
+            view->subtitle = "至少五笔，取中位数";
+            view->footer = "OK键 切换奶类";
+        } else if (s_focus == 5) {
+            view->subtitle_detail = "近七天各次间隔中位数";
+        } else if (s_focus == 3) {
+            view->subtitle_detail = interval ? "来源 CDC · 仅纯配方" : auto_interval_hint(&s_data.settings, birth);
+        } else if (s_focus == 2 && !range.max_ml) {
+            view->subtitle_detail = "不从全天量推算单次量";
+        }
+        return;
+    }
+
+    feeding_daily_t ref = feeding_daily_reference(&s_data.settings, age);
+    if (ref.max_times) {
+        snprintf(rows[0].value, size, "%u–%u 次", ref.min_times, ref.max_times);
+    } else {
+        value_text(view, 0, "暂无");
+    }
+    if (ref.max_ml) {
+        snprintf(rows[1].value, size, "%u–%u mL", ref.min_ml, ref.max_ml);
+    } else {
+        value_text(view, 1, "暂无");
+    }
+    if (recent.days) {
+        snprintf(rows[2].value, size, "%u 笔", recent.average_count);
+    } else {
+        value_text(view, 2, "暂无记录");
+    }
+    if (recent.volume_days) {
+        value_amount(view, 3, recent.average_ml);
+    } else {
+        value_text(view, 3, "暂无记录");
+    }
+    static const unsigned milestones[] = {1, 2, 3, 6, 8, 12, 18, 24};
+    value_text(view, 4, "暂无");
+    if (age.known && !s_data.settings.special) {
+        if (!age.months && age.time_known && age.days < 7) {
+            snprintf(rows[4].value, size, "满 %u 天", age.days < 3 ? age.days + 1 : 7);
+        } else {
+            for (unsigned i = 0; i < sizeof(milestones) / sizeof(*milestones); ++i) {
+                if (age.months < milestones[i]) {
+                    snprintf(rows[4].value, size, "满 %u 月", milestones[i]);
+                    break;
+                }
+            }
+        }
+    }
+    value_text(view, 5, !range.max_ml ? "暂无" : guide == FEED_GUIDE_FORMULA_MONTH_ONE ? "美国儿科学会" : "Westmead 医院");
+    value_text(view, 6, ref.max_ml ? "国家卫健委" : ref.max_times ? "CDC" : "暂无");
+    if (s_focus == 2 || s_focus == 3) {
+        unsigned n = s_focus == 2 ? recent.days : recent.volume_days;
+        snprintf(detail, 48, "前七天中有数据的 %u 天", n);
+        view->subtitle = s_focus == 2 ? "只统计已保存的记录" : "仅统计已确认奶量";
+        view->subtitle_detail = detail;
+    } else if (s_focus == 4) {
+        view->subtitle_detail = !age.known || s_data.settings.special ? "按个人喂养方案安排" :
+            !age.months && age.days < 3 && age.time_known ? "满三天后请核对间隔" :
+            !age.months && age.days < 7 && age.time_known ? "首周后无单次预填参考" :
+            age.months == 1 ? "满两月后无单次预填参考" :
+            age.months >= 3 && age.months < 6 ? "满六月后请核对间隔" : "阶段变化不改本次提醒";
+    } else {
+        view->subtitle_detail = "每日数据仅供对照";
+    }
 }
 
 static const char *feeding_pattern_name(unsigned pattern)
@@ -2294,7 +2524,8 @@ static void view_settings_groups(feeding_view_t *view)
     row_names(view, settings_group_titles, SETTINGS_GROUP_COUNT);
 }
 
-static void view_feeding_hints(feeding_view_t *view, feeding_age_t age, char hint[48], char detail[48])
+static void view_feeding_hints(feeding_view_t *view, feeding_age_t age, const feeding_recent_t *recent,
+                               char hint[48], char detail[48])
 {
     feeding_type_t usual = feeding_resolve_type(&s_settings, &s_prefs, FEED_TYPE_UNKNOWN);
     switch (s_settings_group) {
@@ -2302,11 +2533,17 @@ static void view_feeding_hints(feeding_view_t *view, feeding_age_t age, char hin
         if (s_focus == SET_PROFILE) {
             view->subtitle = "设置日常喂养和默认记录";
             view->subtitle_detail = "不修改过去的记录";
+        } else if (s_focus == SET_AGE) {
+            view->subtitle = "查看按龄范围和近期习惯";
+            view->subtitle_detail = "通用参考，留意饥饱信号";
         } else if (s_focus == SET_KEYS) {
             view->subtitle = "设置首页三个键的短按";
         } else if (s_focus == SET_PREFILL) {
             view->subtitle = "按喂养方式分别设置";
             view->subtitle_detail = "预填量需要确认";
+        } else if (s_focus == SET_PREPARATION) {
+            view->subtitle = age.known && age.months < 2 ? "未满两月请核对冲调要求" : "水温和配比请核对说明";
+            view->subtitle_detail = "不按月龄自动修改水温";
         } else if (s_focus == SET_BIRTH) {
             view->subtitle = s_birth.birth_day && !s_birth.birth_minute ? "请补填出生时分" : "用于计算宝宝年龄";
         }
@@ -2341,7 +2578,7 @@ static void view_feeding_hints(feeding_view_t *view, feeding_age_t age, char hin
         } else if (s_focus >= SET_UP_RECORD && s_focus <= SET_DOWN_RECORD) {
             unsigned key = s_focus - SET_UP_RECORD;
             feeding_type_t type = feeding_resolve_type(&s_settings, &s_prefs, feeding_key_type(s_record_keys, key));
-            unsigned ml = feeding_prefill_ml(&s_settings, &s_prefs, type, age);
+            unsigned ml = feeding_prefill_ml(&s_settings, &s_prefs, type, age, recent);
             snprintf(hint, 48, "当前记录%s", feeding_ui_type(type));
             view->subtitle = type ? hint : "请先设置喂养方式";
             snprintf(detail, 48, "预填 %u mL，待确认", ml);
@@ -2355,20 +2592,35 @@ static void view_feeding_hints(feeding_view_t *view, feeding_age_t age, char hin
             }
         }
         break;
-    case SETTINGS_PREFILL:
-        if (s_focus >= SET_EXPRESSED_ML && s_focus <= SET_LIQUID_ML) {
-            view->subtitle = "上下键调量，长按快调";
-            view->subtitle_detail = "预填量需要确认";
-        } else {
-            view->subtitle = s_focus == SET_SAVE ? "预填量需要确认" : "OK键切换预填方式";
+    case SETTINGS_PREFILL: {
+        bool amount = s_focus >= SET_EXPRESSED_ML && s_focus <= SET_LIQUID_ML;
+        if (s_focus == SET_SAVE) {
+            view->subtitle = "预填量需要确认";
             view->subtitle_detail = "亲喂和同顿混合留空";
-            if (s_focus >= SET_POWDER && s_focus <= SET_LIQUID &&
-                s_prefs.ml[s_focus - SET_EXPRESSED] == FEED_PREFILL_AGE &&
-                !feeding_prefill_ml(&s_settings, &s_prefs, FEED_TYPE_EXPRESSED + s_focus - SET_EXPRESSED, age)) {
-                view->subtitle_detail = "暂无按龄参考，留空";
+            break;
+        }
+        unsigned i = s_focus - (amount ? SET_EXPRESSED_ML : SET_EXPRESSED);
+        if (i >= FEED_PREFILL_COUNT) {
+            break;
+        }
+        view->subtitle = amount ? "上下键调量，长按快调" : "OK键切换预填方式";
+        view->subtitle_detail = "预填量需要确认";
+        if (s_prefs.ml[i] == FEED_PREFILL_RECENT) {
+            snprintf(detail, 48, "近七天 %u 笔中位数", recent->count[i]);
+            view->subtitle_detail = !s_clock_ready ? "请先校时" : recent->ml[i] ? detail : "需五笔同类已确认记录";
+        } else if (s_prefs.ml[i] == FEED_PREFILL_AGE) {
+            feeding_amount_range_t range = feeding_general_amount_per_feed(draft_guide());
+            if (range.max_ml) {
+                snprintf(detail, 48, "参考 %u–%u mL，待确认", range.min_ml, range.max_ml);
+                view->subtitle_detail = detail;
+            } else {
+                view->subtitle_detail = !age.known ? birth_age_hint(s_birth) : s_settings.special ? "特殊喂养请遵医嘱"
+                    : s_settings.pattern != FEED_PATTERN_FORMULA ? "仅纯配方可按龄预填"
+                    : !age.time_known && age.days < 7 ? "请补填出生时分" : "暂无单次量，可选近期";
             }
         }
         break;
+    }
     default: break;
     }
 }
@@ -2376,22 +2628,28 @@ static void view_feeding_hints(feeding_view_t *view, feeding_age_t age, char hin
 static void view_settings(feeding_view_t *view, char hint[48], char detail[48])
 {
     static const char *const names[SET_ITEMS] = {
-        [SET_BIRTH] = "出生时间", [SET_PROFILE] = "喂养方式", [SET_KEYS] = "首页按键", [SET_PREFILL] = "奶量预填",
+        [SET_BIRTH] = "出生时间", [SET_PROFILE] = "喂养方式", [SET_KEYS] = "首页按键", [SET_PREFILL] = "奶量预填", [SET_AGE] = "按龄参考",
         [SET_PATTERN] = "日常模式", [SET_FORMULA] = "配方产品", [SET_DEFAULT_TYPE] = "默认记录", [SET_SPECIAL] = "特殊喂养",
         [SET_UP_RECORD] = "上键", [SET_CENTER_RECORD] = "OK键", [SET_DOWN_RECORD] = "下键", [SET_RECOMMEND] = "使用推荐键位",
         [SET_EXPRESSED] = "瓶喂母乳", [SET_POWDER] = "配方奶粉", [SET_LIQUID] = "即饮配方奶",
         [SET_EXPRESSED_ML] = "母乳奶量", [SET_POWDER_ML] = "奶粉奶量", [SET_LIQUID_ML] = "即饮奶量",
         [SET_PREPARATION] = "奶粉冲调", [SET_ENABLED] = "提醒开关", [SET_FIRST] = "第一次提醒",
-        [SET_INTERVAL_MODE] = "提醒模式", [SET_ACTIVE_INTERVAL] = "下一笔", [SET_FALLBACK] = "无按龄间隔",
+        [SET_INTERVAL_MODE] = "提醒模式", [SET_ACTIVE_INTERVAL] = "下一笔", [SET_RECENT_INTERVAL] = "近期中位", [SET_FALLBACK] = "无按龄间隔",
         [SET_INTERVAL] = "固定间隔", [SET_VOLUME] = "响铃音量", [SET_CLOCK] = "设备校时",
         [SET_THEME] = "主题", [SET_SAVE] = "保存设置",
         [SET_POWER_SAVE] = "省电模式", [SET_BRIGHTNESS] = "屏幕亮度", [SET_SCREEN_TIMEOUT] = "息屏时间",
         [SET_RECORD_SOUND] = "记录提示音", [SET_RECORD_GUARD] = "防误记录", [SET_CLEAR_RECORDS] = "清空记录",
     };
-    static const char *const modes[] = {"固定间隔", "待重选", "按龄"};
+    static const char *const modes[] = {"固定间隔", "待重选", "按龄", "近期规律"};
     unsigned fields[SET_ITEMS];
     unsigned count = settings_fields(fields);
     bool automatic = s_birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA;
+    bool use_recent = s_birth.interval_mode == FEED_INTERVAL_RECENT;
+    feeding_recent_t recent = {0};
+    if (s_clock_ready && (s_settings_group == SETTINGS_PREFILL || s_settings_group == SETTINGS_KEYS ||
+                          (s_settings_group == SETTINGS_REMINDER && use_recent))) {
+        recent = feeding_recent(&s_data, s_now, s_record_order);
+    }
     unsigned minutes = feeding_interval_minutes(&s_settings, s_birth, s_clock_ready, s_now);
     feeding_age_t age = feeding_birth_age(s_birth, s_clock_ready, s_now);
     feeding_display_policy_t display = feeding_display_policy(s_display_settings);
@@ -2404,7 +2662,12 @@ static void view_settings(feeding_view_t *view, char hint[48], char detail[48])
     }
     if (s_settings_group == SETTINGS_REMINDER) {
         if (reminder_rule_changed() && s_alarm.armed && (s_focus == SET_SAVE || s_focus == SET_ENABLED)) {
-            view->subtitle_detail = s_settings.enabled ? "保存后重新安排提醒" : "保存后取消本次提醒";
+            view->subtitle_detail = s_settings.enabled ? "保留本次，下笔起生效" : "保存后取消本次提醒";
+        } else if (use_recent && s_settings.enabled) {
+            view->subtitle = s_focus == SET_RECENT_INTERVAL ? "OK键选用当前中位数" : "近七天相邻记录的间隔";
+            view->subtitle_detail = !s_clock_ready ? "请先校时" : recent.gaps < FEED_RECENT_MIN - 1 ?
+                "需五次不同时间的记录" : !recent.minutes ? "间隔超出设置范围" :
+                !s_prefs.recent_min ? "请选用近期中位数" : "保存后间隔保持固定";
         } else if (automatic && (s_focus == SET_INTERVAL_MODE || s_focus == SET_ACTIVE_INTERVAL)) {
             const char *hint = minutes ? "仅适用足月且只喝配方奶" : auto_interval_hint(&s_settings, s_birth);
             if (view->subtitle) {
@@ -2425,9 +2688,14 @@ static void view_settings(feeding_view_t *view, char hint[48], char detail[48])
             view->subtitle = hint;
         }
     } else {
-        view_feeding_hints(view, age, hint, detail);
+        view_feeding_hints(view, age, &recent, hint, detail);
     }
     view->focus = settings_focus(fields, count);
+    if (fields[view->focus] != s_focus) {
+        // An age boundary can hide an editable amount, even with no key pressed.
+        s_focus = fields[view->focus];
+        s_editing = view->editing = false;
+    }
     view->row_count = count;
     view_list_pages(view, view->focus, count, FEED_UI_OPTIONS_PER_PAGE);
     for (unsigned row = 0; row < count; ++row) {
@@ -2446,6 +2714,7 @@ static void view_settings(feeding_view_t *view, char hint[48], char detail[48])
                 value_text(view, row, "未填写");
             }
             break;
+        case SET_AGE: age_text(value, size, age); break;
         case SET_PROFILE:
         case SET_PATTERN: value_text(view, row, feeding_pattern_name(s_settings.pattern)); break;
         case SET_KEYS: value_text(view, row, s_record_keys == feeding_recommended_keys(&s_settings)
@@ -2466,9 +2735,16 @@ static void view_settings(feeding_view_t *view, char hint[48], char detail[48])
         case SET_POWDER:
         case SET_LIQUID: {
             unsigned i = field - SET_EXPRESSED;
-            unsigned ml = feeding_prefill_ml(&s_settings, &s_prefs, FEED_TYPE_EXPRESSED + i, age);
-            if (s_prefs.ml[i] == FEED_PREFILL_AGE && ml) {
-                snprintf(value, size, "按龄 %u mL", ml);
+            unsigned ml = feeding_prefill_ml(&s_settings, &s_prefs, FEED_TYPE_EXPRESSED + i, age, &recent);
+            if (s_prefs.ml[i] == FEED_PREFILL_RECENT) {
+                if (ml) {
+                    snprintf(value, size, "近期 %u mL", ml);
+                } else {
+                    value_text(view, row, "近期留空");
+                }
+            } else if (s_prefs.ml[i] == FEED_PREFILL_AGE && ml) {
+                feeding_amount_range_t range = feeding_general_amount_per_feed(draft_guide());
+                snprintf(value, size, "按龄 %u–%u", range.min_ml, range.max_ml);
             } else {
                 value_text(view, row, s_prefs.ml[i] == FEED_PREFILL_AGE ? "按龄留空" : ml ? "固定" : "留空");
             }
@@ -2476,7 +2752,16 @@ static void view_settings(feeding_view_t *view, char hint[48], char detail[48])
         }
         case SET_EXPRESSED_ML:
         case SET_POWDER_ML:
-        case SET_LIQUID_ML: value_amount(view, row, s_fixed_draft[field - SET_EXPRESSED_ML]); break;
+        case SET_LIQUID_ML: {
+            unsigned i = field - SET_EXPRESSED_ML;
+            if (s_prefs.ml[i] == FEED_PREFILL_AGE) {
+                view->rows[row].name = "本阶段预填";
+                value_amount(view, row, feeding_prefill_ml(&s_settings, &s_prefs, FEED_TYPE_EXPRESSED + i, age, &recent));
+            } else {
+                value_amount(view, row, s_fixed_draft[i]);
+            }
+            break;
+        }
         case SET_SPECIAL: value_text(view, row, s_settings.special ? "是" : "否"); break;
         case SET_PREPARATION: {
             const feeding_plan_t *preparation = saved_preparation();
@@ -2497,8 +2782,24 @@ static void view_settings(feeding_view_t *view, char hint[48], char detail[48])
             }
             break;
         case SET_INTERVAL_MODE: value_text(view, row, modes[s_birth.interval_mode]); break;
+        case SET_RECENT_INTERVAL:
+            if (recent.minutes) {
+                snprintf(value, size, "%u 分钟", recent.minutes);
+            } else {
+                value_text(view, row, "暂无");
+            }
+            break;
         case SET_ACTIVE_INTERVAL:
-            if (minutes) {
+            if (automatic) {
+                view->rows[row].name = "配方记录";
+            }
+            if (use_recent) {
+                if (s_prefs.recent_min) {
+                    snprintf(value, size, "%u 分钟", s_prefs.recent_min);
+                } else {
+                    value_text(view, row, "待选用");
+                }
+            } else if (minutes) {
                 snprintf(value, size, "按龄 · %u 分钟", minutes);
             } else if (s_settings.use_fixed_fallback) {
                 snprintf(value, size, "备用 · %u 分钟", s_settings.interval_min);
@@ -2802,7 +3103,8 @@ static void render(void)
     static const char *const menu[] = {"撤销最近一笔", "喂养参考", "白噪音", "数据管理", "设置"};
     feeding_view_t view = {
         .kind = FEED_UI_LIST,
-        .hints_below = is_settings_editor(s_page) || s_page == PAGE_SCHEDULE || s_page == PAGE_NOISE || s_page == PAGE_RECORD_TIME ||
+        .hints_below = is_settings_editor(s_page) || s_page == PAGE_AGE || s_page == PAGE_DAILY ||
+                       s_page == PAGE_SCHEDULE || s_page == PAGE_NOISE || s_page == PAGE_RECORD_TIME ||
                        s_page == PAGE_BIRTH_GUIDE || s_page == PAGE_BIRTH_CONFIRM || s_page == PAGE_CLEAR_RECORDS,
         .dark = preview_settings() ? s_settings.dark : s_data.settings.dark,
         .battery = s_battery,
@@ -2844,6 +3146,10 @@ static void render(void)
         if (!view.reminders_off && s_clock_ready && s_data.birth.interval_mode != FEED_INTERVAL_MANUAL &&
             !s_alarm_interval) {
             view.interval_hint = auto_interval_hint(&s_data.settings, s_data.birth);
+        } else if (!view.reminders_off && latest && !s_alarm.due &&
+                   s_data.birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA &&
+                   latest->type != FEED_TYPE_POWDER && latest->type != FEED_TYPE_LIQUID) {
+            view.interval_hint = "本笔不适用配方间隔";
         }
         break;
     }
@@ -2882,6 +3188,8 @@ static void render(void)
         view.rows[0].name = "重试保存";
         feeding_ui_time(view.rows[0].value, sizeof(view.rows[0].value), s_new_record.stamp, true);
         break;
+    case PAGE_AGE:
+    case PAGE_DAILY: view_age_summary(&view, subtitle_detail); break;
     case PAGE_SETTINGS: view_settings_groups(&view); break;
     case PAGE_SETTINGS_GROUP: view_settings(&view, subtitle, subtitle_detail); break;
     case PAGE_SCHEDULE: {
@@ -3236,7 +3544,8 @@ void app_main(void)
             bsp_display_backlight(backlight);
         }
         bool home_tick = s_page == PAGE_HOME && rendered_at != s_now;
-        bool age_tick = (s_page == PAGE_REFERENCE || s_page == PAGE_SETTINGS_GROUP) &&
+        bool age_tick = (s_page == PAGE_REFERENCE || s_page == PAGE_SETTINGS_GROUP ||
+                         s_page == PAGE_AGE || s_page == PAGE_DAILY || s_page == PAGE_SCHEDULE) &&
                         rendered_at / 60 != s_now / 60;
         if (!(dirty || home_tick || age_tick || waking) || !bsp_lvgl_lock(50)) {
             continue;

@@ -190,6 +190,9 @@ static void enter_settings_group(settings_group_t group, int64_t at)
     if (group >= SETTINGS_PROFILE) {
         enter_settings_group(SETTINGS_FEEDING, at);
         for (unsigned i = SETTINGS_PROFILE; i <= (unsigned)group; ++i) {
+            if (i == SETTINGS_KEYS) {
+                press(BSP_BTN_DOWN, false, at);
+            }
             press(BSP_BTN_DOWN, false, at);
         }
         press(BSP_BTN_OK, false, at);
@@ -251,13 +254,16 @@ static void option_navigation(void)
     enter_settings_group(SETTINGS_FEEDING, at);
     press(BSP_BTN_UP, false, at);
     render();
-    assert(s_focus == SET_PREPARATION && view.row_count == 5 && !view.page_count);
+    assert(s_focus == SET_PREPARATION && view.row_count == 6 && !view.page_count);
     press(BSP_BTN_DOWN, false, at);
     assert(s_focus == SET_BIRTH);
     enter_settings_group(SETTINGS_PREFILL, at);
     for (unsigned field = SET_EXPRESSED; field <= SET_LIQUID; ++field) {
         s_focus = field;
         press(BSP_BTN_OK, false, at);
+        if (field == SET_EXPRESSED) {
+            press(BSP_BTN_OK, false, at);
+        }
     }
     press(BSP_BTN_DOWN, false, at);
     assert(s_focus == SET_LIQUID_ML);
@@ -522,6 +528,8 @@ static void home_record_shortcuts(void)
     enter_settings_group(SETTINGS_FEEDING, at);
     press(BSP_BTN_DOWN, false, at);
     press(BSP_BTN_DOWN, false, at);
+    assert(s_focus == SET_AGE);
+    press(BSP_BTN_DOWN, false, at);
     assert(s_focus == SET_KEYS);
     press(BSP_BTN_OK, false, at);
     assert(s_focus == SET_UP_RECORD);
@@ -721,7 +729,8 @@ static void profile_schedule(void)
             assert(s_page == PAGE_SCHEDULE);
             s_focus = SCHEDULE_SAVE;
             press(BSP_BTN_OK, false, at);
-            assert(!s_alarm.due && flash.retained.record_id && !flash.retained.due);
+            // Expressed milk no longer qualifies for a formula interval under either profile.
+            assert(!s_alarm.due && !flash.retained.due);
             return_home(at);
             at += 90 * second;
             poll_alarm(at);
@@ -1319,7 +1328,7 @@ static void newborn_transition(void)
     assert(strcmp(setting_row(SET_BIRTH)->value, "12/10 23:15") == 0);
     enter_settings_group(SETTINGS_PREFILL, at);
     render();
-    assert(strcmp(setting_row(SET_POWDER)->value, "按龄 5 mL") == 0);
+    assert(strcmp(setting_row(SET_POWDER)->value, "按龄 5–10") == 0);
     assert(!settings_changed());
 
     int64_t midnight_at = at + 15 * 60 * second;
@@ -1352,7 +1361,7 @@ static void newborn_transition(void)
     render();
     enter_settings_group(SETTINGS_PREFILL, day_one);
     render();
-    assert(strcmp(setting_row(SET_POWDER)->value, "按龄 10 mL") == 0);
+    assert(strcmp(setting_row(SET_POWDER)->value, "按龄 10–20") == 0);
     go(PAGE_HOME, 0);
     poll_alarm(day_one + 60 * second);
     press(BSP_BTN_OK, false, day_one + 60 * second);
@@ -1606,7 +1615,7 @@ static void unified_feeding_settings(void)
         .from_month = 1, .through_month = 3, .type = FEED_TYPE_POWDER, .status = FEED_PLAN_VERIFIED,
         .min_ml = 95, .max_ml = 120, .interval_units = 42, .reference = "OLD-PLAN",
     };
-    assert(feeding_append(&s_data, (feeding_record_t){.stamp = now - 300, .ml = 110}));
+    assert(feeding_append(&s_data, (feeding_record_t){.stamp = now - 300, .ml = 110, .type = FEED_TYPE_POWDER}));
     assert(apply_clock((movement_clock_sample_t){now, at}, at));
     go(PAGE_HOME, 0);
     render();
@@ -1630,7 +1639,7 @@ static void unified_feeding_settings(void)
     render();
     enter_settings_group(SETTINGS_PREFILL, at);
     render();
-    assert(strcmp(setting_row(SET_POWDER)->value, "按龄 90 mL") == 0);
+    assert(strcmp(setting_row(SET_POWDER)->value, "按龄 90–120") == 0);
     press(BSP_BTN_OK, true, at);
     s_focus = SET_PREPARATION;
     press(BSP_BTN_OK, false, at);
@@ -1934,6 +1943,87 @@ static void alarm_key_flow_while_editing(bool retry)
     assert(s_page == PAGE_RECORD && s_focus == RECORD_AMOUNT && s_editing);
     assert(s_record.id == original_id && s_record.ml == 95);
     assert(feeding_find_record(&flash, original_id, NULL)->ml == 100);
+}
+
+static void age_and_recent_settings(void)
+{
+    int64_t at = fake_now + 1000000;
+    uint32_t now = 140 * MOVEMENT_DAY + 12 * MOVEMENT_HOUR;
+    feeding_defaults(&s_data);
+    s_data.birth.birth_day = now / MOVEMENT_DAY - 34;
+    s_data.birth.birth_minute = 1;
+    s_storage = true;
+    for (unsigned i = 0; i < 5; ++i) {
+        feeding_record_t r = {
+            .type = FEED_TYPE_POWDER, .ml = 110 + i * 5, .stamp = now - (5 - i) * 7200,
+            .flags = FEED_RECORD_TYPE_CONFIRMED | FEED_RECORD_AMOUNT_CONFIRMED,
+        };
+        assert(feeding_append(&s_data, r));
+    }
+    assert(apply_clock((movement_clock_sample_t){now, at}, at));
+    uint32_t due = s_alarm.due;
+    assert(due == now + MOVEMENT_HOUR);
+    enter_settings_group(SETTINGS_FEEDING, at);
+    press(BSP_BTN_DOWN, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    assert(s_focus == SET_AGE);
+    press(BSP_BTN_OK, false, at);
+    render();
+    assert(view.row_count == 7 && !strcmp(view.rows[4].value, "120 mL"));
+    s_focus = 4;
+    press(BSP_BTN_OK, false, at);
+    render();
+    assert(s_age_type == FEED_TYPE_LIQUID && !strcmp(view.rows[4].value, "样本不足"));
+    s_focus = 6;
+    press(BSP_BTN_OK, false, at);
+    render();
+    assert(s_page == PAGE_DAILY && view.row_count == 7 && !strcmp(view.rows[1].value, "600–700 mL"));
+    press(BSP_BTN_OK, true, at);
+    press(BSP_BTN_OK, true, at);
+    assert(s_page == PAGE_SETTINGS_GROUP && s_focus == SET_AGE && !settings_changed());
+
+    enter_settings_group(SETTINGS_PREFILL, at);
+    s_focus = SET_POWDER_ML;
+    adjust_settings(1, 10);
+    assert(s_prefs.stage_ml[0] == 100);
+    adjust_settings(-1, -10);
+    assert(!settings_changed());
+    adjust_settings(1, 10);
+    save_settings_from_page(at);
+    assert(flash.prefs.stage_ml[0] == 100 && !flash.prefs.stage_ml[1]);
+    enter_settings_group(SETTINGS_PREFILL, at);
+    s_focus = SET_POWDER;
+    for (unsigned i = 0; i < 3; ++i) {
+        press(BSP_BTN_OK, false, at);
+    }
+    assert(s_prefs.ml[1] == FEED_PREFILL_RECENT && !setting_visible(SET_POWDER_ML));
+    save_settings_from_page(at);
+    enter_settings_group(SETTINGS_REMINDER, at);
+    s_focus = SET_INTERVAL_MODE;
+    adjust_settings(-1, -1);
+    assert(s_birth.interval_mode == FEED_INTERVAL_RECENT);
+    save_settings_from_page(at);
+    assert(s_focus == SET_RECENT_INTERVAL && flash.birth.interval_mode == FEED_INTERVAL_MANUAL);
+    press(BSP_BTN_OK, false, at);
+    assert(s_prefs.recent_min == 120 && !flash.prefs.recent_min);
+    save_settings_from_page(at);
+    assert(flash.prefs.recent_min == 120 && flash.settings.interval_min == 180);
+    s_data = flash;
+    rebase_alarm(at);
+    assert(s_alarm.due == due && s_alarm.armed);
+    return_home(at);
+    press(BSP_BTN_OK, false, at);
+    assert(feeding_latest(&flash)->ml == 120 && feeding_latest(&flash)->flags == FEED_RECORD_DEFAULTS);
+    assert(s_alarm.due == now + 7200 && !flash.retained.record_id);
+    feeding_recent_t recent = feeding_recent(&s_data, now, s_record_order);
+    assert(recent.count[1] == 5);
+    enter_settings_group(SETTINGS_REMINDER, at);
+    s_focus = SET_INTERVAL_MODE;
+    adjust_settings(1, 1);
+    adjust_settings(-1, -1);
+    assert(!settings_changed());
+    return_home(at);
+    assert(s_page == PAGE_HOME);
 }
 
 int main(void)
@@ -2293,6 +2383,8 @@ int main(void)
     assert(!strcmp(view.subtitle, "修改待保存") && !strcmp(view.subtitle_detail, "当前年龄无自动间隔"));
     assert(!strcmp(view.footer, "OK键 选择   长按 退出"));
     assert(!strcmp(setting_row(SET_INTERVAL_MODE)->value, "按龄"));
+    uint32_t active_due = s_alarm.due;
+    assert(s_alarm.armed);
     return_home(fake_now);
     assert(s_page == PAGE_EDIT_EXIT && s_focus == EDIT_EXIT_CONTINUE);
     fail_save = true;
@@ -2304,7 +2396,7 @@ int main(void)
     assert(flash.birth.birth_minute == 1);
     assert(flash.settings.birth_defaults_set && flash.settings.formula_type == FEED_TYPE_POWDER);
     assert(flash.birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA);
-    assert(!s_alarm.armed && !s_alarm.due);
+    assert(s_alarm.armed && s_alarm.due == active_due);
     render();
     assert(view.interval_hint);
     assert(view.birth_age.known && view.birth_age.months == 0 && view.birth_age.days == 29);
@@ -2318,9 +2410,13 @@ int main(void)
     s_clock_ready = true;
 
     int64_t midnight_at = fake_now + 1800 * second;
+    assert(active_due > s_now && active_due < s_now + 1800);
+    assert(poll_alarm(fake_now + (active_due - s_now) * second));
+    assert(s_attention);
+    acknowledge();
     assert(next_wait(MOVEMENT_SCREEN_OFF, midnight_at - second) == 1001);
     assert(poll_alarm(midnight_at));
-    assert(s_alarm_interval == 180 && !s_alarm.armed && !s_alarm.due);
+    assert(s_alarm_interval == 180 && !s_alarm.armed && s_alarm.due == active_due);
     render();
     assert(view.birth_age.known && view.birth_age.months == 1 && view.birth_age.days == 30);
     press(BSP_BTN_OK, false, midnight_at);
@@ -2336,7 +2432,7 @@ int main(void)
     assert(strcmp(setting_row(SET_BIRTH)->value, "11/08 00:00") == 0);
     enter_settings_group(SETTINGS_PREFILL, midnight_at);
     render();
-    assert(strcmp(setting_row(SET_POWDER)->value, "按龄 90 mL") == 0);
+    assert(strcmp(setting_row(SET_POWDER)->value, "按龄 90–120") == 0);
     s_focus = SET_POWDER;
     press(BSP_BTN_OK, false, midnight_at);
     press(BSP_BTN_DOWN, false, midnight_at);
@@ -2354,6 +2450,7 @@ int main(void)
     press(BSP_BTN_OK, false, midnight_at);
     render();
     assert(!s_prefs.ml[1] && !setting_row(SET_POWDER_ML));
+    press(BSP_BTN_OK, false, midnight_at);
     press(BSP_BTN_OK, false, midnight_at);
     press(BSP_BTN_OK, false, midnight_at);
     assert(s_prefs.ml[1] == saved_default_ml && !settings_changed());
@@ -2401,7 +2498,7 @@ int main(void)
     // Clearing is a separate Settings action. Cancel is selected by default.
     acknowledge();
     assert(feeding_append(&s_data, (feeding_record_t){.stamp = s_now - 10, .ml = 100}));
-    assert(feeding_append(&s_data, (feeding_record_t){.stamp = s_now}));
+    assert(feeding_append(&s_data, (feeding_record_t){.stamp = s_now, .type = FEED_TYPE_POWDER}));
     s_data.plans[0] = (feeding_plan_t){
         .through_month = 5, .type = FEED_TYPE_POWDER, .status = FEED_PLAN_VERIFIED,
         .min_ml = 90, .max_ml = 120, .reference = "TEST-PLAN",
@@ -2557,5 +2654,6 @@ int main(void)
     reminder_after_clock_moves_back();
     import_selection_at_capacity();
     white_noise_flow();
+    age_and_recent_settings();
     puts("Feeding app flow tests passed");
 }
