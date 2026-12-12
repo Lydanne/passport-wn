@@ -320,7 +320,9 @@ static void automatic_age_and_interval(void)
     assert(!feeding_birth_age(data.birth, false, month_one).known);
     assert(feeding_birth_age(data.birth, true, month_one - 1).months == 0);
     age = feeding_birth_age(data.birth, true, month_one);
-    assert(age.months == 1 && age.days == 29);
+    assert(age.months == 1 && age.days == 29 && age.days_in_current_month == 0);
+    assert(feeding_birth_age(data.birth, true, midnight(2024, 3, 2)).days_in_current_month == 2);
+    assert(feeding_birth_age(data.birth, true, midnight(2024, 3, 31)).days_in_current_month == 0);
     feeding_birth_settings_t non_leap_birth = {.birth_day = midnight(2025, 1, 31) / MOVEMENT_DAY + 1};
     assert(feeding_birth_age(non_leap_birth, true, midnight(2025, 2, 28)).months == 1);
     age = feeding_birth_age(data.birth, true, midnight(2028, 1, 31));

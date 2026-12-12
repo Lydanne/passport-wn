@@ -3,7 +3,8 @@
 #include "movement_log.h"
 
 enum {
-    FEEDING_VERSION = 10,
+    FEEDING_VERSION = 11,
+    FEEDING_VERSION_WITH_RECORD_KEYS = 10,
     FEEDING_VERSION_CENTER_ONLY = 9,
     FEEDING_VERSION_WITHOUT_CONFIRMATION = 5,
     FEEDING_VERSION_WITH_CONFIRMATION = 6,
@@ -126,6 +127,22 @@ typedef struct {
     uint16_t interval_mode;
 } feeding_birth_settings_t;
 
+enum {
+    FEED_BRIGHTNESS_MIN = 10,
+    FEED_BRIGHTNESS_STEP = 5,
+    FEED_TIMEOUT_COUNT = 6,
+};
+
+typedef struct {
+    uint8_t brightness, timeout_index, power_save;
+} feeding_display_settings_t;
+
+typedef struct {
+    unsigned brightness, dim_brightness, dim_seconds, off_seconds;
+} feeding_display_policy_t;
+
+feeding_display_policy_t feeding_display_policy(feeding_display_settings_t settings);
+
 typedef struct {
     uint32_t version;
     uint32_t clock_seed;
@@ -142,10 +159,11 @@ typedef struct {
     uint8_t record_keys; // Packed Up, Center and Down choices.
     uint64_t next_id;
     feeding_record_t records[FEEDING_CAPACITY];
+    feeding_display_settings_t display; // Appended so legacy record offsets remain unchanged.
 } feeding_data_t;
 
 typedef struct {
-    unsigned months, days, minutes;
+    unsigned months, days, minutes, days_in_current_month;
     bool known, time_known;
 } feeding_age_t;
 

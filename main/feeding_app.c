@@ -46,7 +46,8 @@ enum {
     SET_BIRTH, SET_PATTERN, SET_UP_RECORD, SET_CENTER_RECORD, SET_DOWN_RECORD,
     SET_FORMULA, SET_AMOUNT_MODE, SET_DEFAULT_ML, SET_SPECIAL, SET_PREPARATION,
     SET_ENABLED, SET_FIRST, SET_INTERVAL_MODE, SET_ACTIVE_INTERVAL, SET_FALLBACK, SET_INTERVAL, SET_VOLUME,
-    SET_CLOCK, SET_THEME, SET_RECORD_SOUND, SET_RECORD_GUARD, SET_CLEAR_RECORDS, SET_SAVE,
+    SET_CLOCK, SET_THEME, SET_POWER_SAVE, SET_BRIGHTNESS, SET_SCREEN_TIMEOUT,
+    SET_RECORD_SOUND, SET_RECORD_GUARD, SET_CLEAR_RECORDS, SET_SAVE,
     SET_ITEMS,
 };
 enum { PREP_WATER, PREP_BASIS, PREP_SAVE, PREP_CLEAR, PREP_ITEMS };
@@ -82,6 +83,7 @@ static feeding_data_t s_data, s_write;
 static feeding_settings_t s_settings;
 static feeding_birth_settings_t s_birth;
 static bool s_record_silent, s_record_guard_disabled;
+static feeding_display_settings_t s_display_settings;
 static uint8_t s_record_keys;
 static uint8_t s_preparation_water_c, s_preparation_basis;
 static feeding_record_t s_record, s_new_record, s_alarm_record;
@@ -599,7 +601,7 @@ static void close_transfer(transfer_result_t result, int64_t now)
     if (result == TRANSFER_FAILED) {
         notify("热点启动或保存失败", now);
     } else if (result == TRANSFER_EXPIRED) {
-        notify("中键手动校时", now);
+        notify("OK键手动校时", now);
     }
 }
 
@@ -1032,6 +1034,7 @@ static void open_settings_group(settings_group_t group)
     static const unsigned first[] = {SET_BIRTH, SET_ENABLED, SET_CLOCK};
     s_settings_group = group;
     s_settings = s_data.settings;
+    s_display_settings = s_data.display;
     s_record_keys = s_data.record_keys;
     s_birth = s_data.birth;
     s_use_fixed_ml = s_settings.default_ml != 0;
@@ -1070,7 +1073,8 @@ static unsigned settings_fields(unsigned fields[SET_ITEMS])
         SET_ENABLED, SET_INTERVAL_MODE, SET_ACTIVE_INTERVAL, SET_FALLBACK, SET_INTERVAL, SET_FIRST, SET_VOLUME,
     };
     static const unsigned device[] = {
-        SET_CLOCK, SET_THEME, SET_RECORD_SOUND, SET_RECORD_GUARD, SET_CLEAR_RECORDS,
+        SET_CLOCK, SET_THEME, SET_POWER_SAVE, SET_BRIGHTNESS, SET_SCREEN_TIMEOUT,
+        SET_RECORD_SOUND, SET_RECORD_GUARD, SET_CLEAR_RECORDS,
     };
     static const struct {
         const unsigned *fields;
@@ -1104,6 +1108,7 @@ static unsigned settings_focus(const unsigned fields[], unsigned count)
 static bool settings_changed(void)
 {
     return memcmp(&s_settings, &s_data.settings, sizeof(s_settings)) != 0 ||
+           memcmp(&s_display_settings, &s_data.display, sizeof(s_display_settings)) != 0 ||
            s_record_keys != s_data.record_keys ||
            s_use_fixed_ml != (s_data.settings.default_ml != 0) ||
            memcmp(&s_birth, &s_data.birth, sizeof(s_birth)) != 0 ||
@@ -1253,6 +1258,7 @@ static void save_settings(page_position_t destination, int64_t at)
     }
     s_write = s_data;
     s_write.settings = s_settings;
+    s_write.display = s_display_settings;
     s_write.record_keys = s_record_keys;
     s_write.birth = s_birth;
     s_write.record_silent = s_record_silent;
@@ -1329,6 +1335,14 @@ static void adjust_settings(int direction, int step)
         break;
     case SET_SPECIAL: s_settings.special ^= 1; break;
     case SET_THEME: s_settings.dark ^= 1; break;
+    case SET_POWER_SAVE: s_display_settings.power_save ^= 1; break;
+    case SET_BRIGHTNESS:
+        s_display_settings.brightness = adjust(s_display_settings.brightness, direction * FEED_BRIGHTNESS_STEP,
+                                               FEED_BRIGHTNESS_MIN, 100);
+        break;
+    case SET_SCREEN_TIMEOUT:
+        s_display_settings.timeout_index = wrap(s_display_settings.timeout_index, direction, 0, FEED_TIMEOUT_COUNT - 1);
+        break;
     case SET_RECORD_SOUND: s_record_silent = !s_record_silent; break;
     case SET_RECORD_GUARD: s_record_guard_disabled = !s_record_guard_disabled; break;
     }
@@ -1694,7 +1708,8 @@ static void step_field(int direction, bool held)
 static bool repeat_field(void)
 {
     return s_editing && ((s_page == PAGE_RECORD && s_focus == RECORD_AMOUNT) ||
-                        (s_page == PAGE_SETTINGS_GROUP && (s_focus == SET_INTERVAL || s_focus == SET_DEFAULT_ML)) ||
+                        (s_page == PAGE_SETTINGS_GROUP &&
+                         (s_focus == SET_INTERVAL || s_focus == SET_DEFAULT_ML || s_focus == SET_BRIGHTNESS)) ||
                         (s_page == PAGE_PREPARATION && s_focus == PREP_WATER));
 }
 
@@ -1805,7 +1820,12 @@ static void choose_field(int64_t now)
             }
             return;
         }
-        if (s_focus == SET_THEME || s_focus == SET_RECORD_SOUND || s_focus == SET_RECORD_GUARD ||
+        if (s_display_settings.power_save && (s_focus == SET_BRIGHTNESS || s_focus == SET_SCREEN_TIMEOUT)) {
+            notify("请先关闭省电模式", now);
+            return;
+        }
+        if (s_focus == SET_THEME || s_focus == SET_POWER_SAVE ||
+            s_focus == SET_RECORD_SOUND || s_focus == SET_RECORD_GUARD ||
             s_focus == SET_ENABLED || s_focus == SET_SPECIAL || s_focus == SET_FALLBACK ||
             s_focus == SET_AMOUNT_MODE) {
             adjust_settings(1, 1);
@@ -1936,11 +1956,7 @@ static void apply_action(input_t input, bool held, int64_t now)
     }
     if (s_page == PAGE_REFERENCE) {
         unsigned count = reference_pages();
-        if (input.button == BSP_BTN_OK) {
-            s_focus = wrap(s_focus, 1, 0, count - 1);
-        } else {
-            s_focus = adjust(s_focus, input.button == BSP_BTN_UP ? -1 : 1, 0, count - 1);
-        }
+        s_focus = wrap(s_focus, input.button == BSP_BTN_UP ? -1 : 1, 0, count - 1);
         return;
     }
     if (s_page == PAGE_HOURS) {
@@ -1974,15 +1990,14 @@ static void apply_action(input_t input, bool held, int64_t now)
     if (s_editing) {
         step_field(-direction, held);
     } else if (s_page == PAGE_SETTINGS_GROUP) {
+        s_notice = NULL;
         unsigned fields[SET_ITEMS];
         unsigned count = settings_fields(fields);
         s_focus = fields[wrap(settings_focus(fields, count), direction, 0, count - 1)];
     } else {
         unsigned rows = rows_on_page();
         if (rows) {
-            bool wrap_rows = s_page == PAGE_MENU || s_page == PAGE_SETTINGS;
-            s_focus = wrap_rows ? wrap(s_focus, direction, 0, rows - 1)
-                                : adjust(s_focus, direction, 0, rows - 1);
+            s_focus = wrap(s_focus, direction, 0, rows - 1);
         }
     }
 }
@@ -2073,18 +2088,18 @@ static void value_amount(feeding_view_t *view, unsigned row, unsigned ml)
     }
 }
 
-static void view_list_pages(feeding_view_t *view, unsigned focus, unsigned count)
+static void view_list_pages(feeding_view_t *view, unsigned focus, unsigned count, unsigned per_page)
 {
-    view->page_number = focus / FEED_UI_ROWS_ON_SCREEN + 1;
-    view->page_count = (count + FEED_UI_ROWS_ON_SCREEN - 1) / FEED_UI_ROWS_ON_SCREEN;
+    if (count > per_page) {
+        view->page_number = focus / per_page + 1;
+        view->page_count = (count + per_page - 1) / per_page;
+    }
 }
 
 static void row_names(feeding_view_t *view, const char *const names[], unsigned count)
 {
     view->row_count = count;
-    if (count > FEED_UI_ROWS_ON_SCREEN) {
-        view_list_pages(view, view->focus, count);
-    }
+    view_list_pages(view, view->focus, count, FEED_UI_OPTIONS_PER_PAGE);
     for (unsigned i = 0; i < count; ++i) {
         view->rows[i].name = names[i];
     }
@@ -2134,12 +2149,13 @@ static void view_settings(feeding_view_t *view)
 {
     static const char *const names[SET_ITEMS] = {
         [SET_BIRTH] = "出生时间", [SET_PATTERN] = "常用喂养方式", [SET_FORMULA] = "配方产品",
-        [SET_UP_RECORD] = "上键记录", [SET_CENTER_RECORD] = "中键记录", [SET_DOWN_RECORD] = "下键记录",
+        [SET_UP_RECORD] = "上键记录", [SET_CENTER_RECORD] = "OK键记录", [SET_DOWN_RECORD] = "下键记录",
         [SET_AMOUNT_MODE] = "奶量带入", [SET_DEFAULT_ML] = "固定奶量", [SET_SPECIAL] = "特殊喂养",
         [SET_PREPARATION] = "奶粉冲调", [SET_ENABLED] = "提醒开关", [SET_FIRST] = "第一次提醒",
         [SET_INTERVAL_MODE] = "提醒模式", [SET_ACTIVE_INTERVAL] = "下一笔", [SET_FALLBACK] = "无按龄间隔",
         [SET_INTERVAL] = "固定间隔", [SET_VOLUME] = "响铃音量", [SET_CLOCK] = "设备校时",
         [SET_THEME] = "主题", [SET_SAVE] = "保存设置",
+        [SET_POWER_SAVE] = "省电模式", [SET_BRIGHTNESS] = "屏幕亮度", [SET_SCREEN_TIMEOUT] = "息屏时间",
         [SET_RECORD_SOUND] = "记录提示音", [SET_RECORD_GUARD] = "防误记录", [SET_CLEAR_RECORDS] = "清空记录",
     };
     static const char *const modes[] = {"固定间隔", "待重选", "按龄"};
@@ -2148,9 +2164,10 @@ static void view_settings(feeding_view_t *view)
     bool automatic = s_birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA;
     unsigned minutes = feeding_interval_minutes(&s_settings, s_birth, s_clock_ready, s_now);
     feeding_age_t age = feeding_birth_age(s_birth, s_clock_ready, s_now);
+    feeding_display_policy_t display = feeding_display_policy(s_display_settings);
     view->title = settings_group_titles[s_settings_group];
     if (!view->editing) {
-        view->footer = "中键 选择   长按 退出";
+        view->footer = "OK键 选择   长按 退出";
     }
     if (settings_changed()) {
         view->subtitle = "修改待保存";
@@ -2167,8 +2184,16 @@ static void view_settings(feeding_view_t *view)
             view->subtitle = !s_settings.enabled ? "开启后可设置提醒"
                              : s_data.count ? "按最近一笔安排提醒" : "可设置第一次提醒";
         }
+    } else if (s_display_settings.power_save &&
+               (s_focus == SET_POWER_SAVE || s_focus == SET_BRIGHTNESS || s_focus == SET_SCREEN_TIMEOUT)) {
+        const char *hint = "关闭省电后可手动调整";
+        if (view->subtitle) {
+            view->subtitle_detail = hint;
+        } else {
+            view->subtitle = hint;
+        }
     } else if (s_focus >= SET_UP_RECORD && s_focus <= SET_DOWN_RECORD) {
-        static const char *const hints[] = {"与上键方式相同", "与中键方式相同", "与下键方式相同"};
+        static const char *const hints[] = {"与上键方式相同", "与OK键方式相同", "与下键方式相同"};
         unsigned key = s_focus - SET_UP_RECORD;
         feeding_type_t selected = feeding_key_type(s_record_keys, key);
         for (unsigned i = 0; i < FEED_KEY_COUNT; ++i) {
@@ -2186,9 +2211,7 @@ static void view_settings(feeding_view_t *view)
     }
     view->focus = settings_focus(fields, count);
     view->row_count = count;
-    if (count > FEED_UI_ROWS_ON_SCREEN) {
-        view_list_pages(view, view->focus, count);
-    }
+    view_list_pages(view, view->focus, count, FEED_UI_OPTIONS_PER_PAGE);
     for (unsigned row = 0; row < count; ++row) {
         unsigned field = fields[row];
         char *value = view->rows[row].value;
@@ -2270,6 +2293,15 @@ static void view_settings(feeding_view_t *view)
             }
             break;
         case SET_THEME: value_text(view, row, s_settings.dark ? "暗黑" : "浅黄"); break;
+        case SET_POWER_SAVE: value_text(view, row, s_display_settings.power_save ? "开启" : "关闭"); break;
+        case SET_BRIGHTNESS: snprintf(value, size, "%u%%", display.brightness); break;
+        case SET_SCREEN_TIMEOUT:
+            if (display.off_seconds < 60) {
+                snprintf(value, size, "%u 秒", display.off_seconds);
+            } else {
+                snprintf(value, size, "%u 分钟", display.off_seconds / 60);
+            }
+            break;
         case SET_RECORD_SOUND: value_text(view, row, s_record_silent ? "关闭" : "开启"); break;
         case SET_RECORD_GUARD: value_text(view, row, s_record_guard_disabled ? "关闭" : "开启 · 1 分钟"); break;
         default: break;
@@ -2290,7 +2322,7 @@ static void view_date(feeding_view_t *view, const char *title, const char *subti
     view->title = title;
     view->subtitle = subtitle;
     if (!view->editing && is_settings_editor(s_page)) {
-        view->footer = "中键 选择   长按 退出";
+        view->footer = "OK键 选择   长按 退出";
     }
     row_names(view, clock ? rows : rows + CLOCK_YEAR, rows_on_page());
     if (clock) {
@@ -2341,12 +2373,12 @@ static void view_record(feeding_view_t *view, char subtitle[48])
 enum { ROW_TIME_BYTES = 12 };
 
 static void view_history(feeding_view_t *view, char date_title[32], char summary[48], char detail[48],
-                         char times[FEED_UI_ROWS_ON_SCREEN][ROW_TIME_BYTES])
+                         char times[FEED_UI_RECORDS_PER_PAGE][ROW_TIME_BYTES])
 {
     view->title = "今日记录";
     if (s_history_day < 0) {
         view->subtitle = "确认设备时间后查看今日";
-        view->footer = "中键 校时   长按 返回";
+        view->footer = "OK键 校时   长按 返回";
         return;
     }
     if (s_history_day != today_day()) {
@@ -2371,14 +2403,12 @@ static void view_history(feeding_view_t *view, char date_title[32], char summary
         snprintf(summary, 48, "%u 次 · 暂无奶量", stats.count);
     }
     view->subtitle = summary;
-    view->footer = stats.count ? "长按上下换日 · 中键明细" : "长按上下键切换记录日期";
+    view->footer = stats.count ? "长按上下换日 · OK键明细" : "长按上下键切换记录日期";
     unsigned record_count = feeding_day_records(&s_data, s_history_day, s_record_order);
-    if (record_count > FEED_UI_ROWS_ON_SCREEN) {
-        view_list_pages(view, s_focus, record_count);
-    }
-    unsigned start = s_focus / FEED_UI_ROWS_ON_SCREEN * FEED_UI_ROWS_ON_SCREEN;
+    view_list_pages(view, s_focus, record_count, FEED_UI_RECORDS_PER_PAGE);
+    unsigned start = s_focus / FEED_UI_RECORDS_PER_PAGE * FEED_UI_RECORDS_PER_PAGE;
     view->focus = s_focus - start;
-    for (unsigned row = 0; row < FEED_UI_ROWS_ON_SCREEN && start + row < record_count; ++row) {
+    for (unsigned row = 0; row < FEED_UI_RECORDS_PER_PAGE && start + row < record_count; ++row) {
         const feeding_record_t *record = feeding_record_at(&s_data, s_record_order[start + row].index);
         bool has_type = record->type != FEED_TYPE_UNKNOWN;
         feeding_ui_time(times[row], sizeof(times[row]), record->stamp, false);
@@ -2405,7 +2435,7 @@ static void view_week(feeding_view_t *view, char range[48])
     view->week_end = week.end;
     if (week.end < 0) {
         view->subtitle = "暂无日期或记录";
-        view->footer = "中键 校时   长按 返回";
+        view->footer = "OK键 校时   长按 返回";
         return;
     }
     movement_date_t first = movement_date_decode((uint32_t)week.first * MOVEMENT_DAY);
@@ -2418,7 +2448,7 @@ static void view_week(feeding_view_t *view, char range[48])
     }
     view->subtitle = range;
     view->subtitle_detail = "短按上下选日 · 长按切周";
-    view->footer = "中键看趋势 · 长按中键返回";
+    view->footer = "OK键看趋势 · 长按返回";
     view->week_last_day = week.last;
     view->page_count = week.pages;
     view->page_number = week.page;
@@ -2446,19 +2476,19 @@ static void view_hours(feeding_view_t *view, char date[48], int day)
     view->title = follows_today || day == today_day() ? "今日趋势" : "当日趋势";
     if (follows_today && !s_storage) {
         view->subtitle = "本机存储不可用";
-        view->footer = "长按中键 返回";
+        view->footer = "长按OK键 返回";
         return;
     }
     if (day < 0) {
         view->subtitle = "确认设备时间后查看今日";
-        view->footer = "中键 校时   长按 返回";
+        view->footer = "OK键 校时   长按 返回";
         return;
     }
     view->kind = FEED_UI_HOURS;
     movement_date_t selected = movement_date_decode((uint32_t)day * MOVEMENT_DAY);
     snprintf(date, 48, "%04d/%02d/%02d · 按小时", selected.year, selected.month, selected.day);
     view->subtitle = date;
-    view->footer = follows_today ? "中键 看记录   长按 返回" : "上下选日 · 中键看记录";
+    view->footer = follows_today ? "OK键 看记录   长按 返回" : "上下选日 · OK键看记录";
     view->hours = feeding_hours(&s_data, day);
 }
 
@@ -2470,7 +2500,7 @@ static void view_preparation(feeding_view_t *view)
         ? "满2个月且用水安全" : "按产品说明和指南核对";
     row_names(view, rows, rows_on_page());
     if (!view->editing) {
-        view->footer = "中键 选择   长按 退出";
+        view->footer = "OK键 选择   长按 退出";
     }
     if (s_preparation_water_c) {
         snprintf(view->rows[PREP_WATER].value, sizeof(view->rows[0].value), "%u °C", s_preparation_water_c);
@@ -2483,15 +2513,34 @@ static void view_preparation(feeding_view_t *view)
     }
 }
 
+static bool preview_settings(void)
+{
+    page_t appearance = s_page == PAGE_EDIT_EXIT ? s_editor_exit.editor.page
+                      : s_page == PAGE_TRANSFER && s_transfer_back == PAGE_CLOCK ? PAGE_CLOCK : s_page;
+    return appearance == PAGE_SETTINGS_GROUP || settings_parent_field(appearance) != SET_ITEMS;
+}
+
+static unsigned update_screen(movement_idle_t *idle, int64_t now)
+{
+    feeding_display_policy_t policy = feeding_display_policy(preview_settings() ? s_display_settings : s_data.display);
+    movement_idle_update_timed(idle, now, policy.dim_seconds * INT64_C(1000000), policy.off_seconds * INT64_C(1000000));
+    if (idle->screen == MOVEMENT_SCREEN_OFF && s_page == PAGE_TRANSFER) {
+        idle->screen = MOVEMENT_SCREEN_DIM;
+    }
+    if (idle->screen == MOVEMENT_SCREEN_OFF) {
+        return 0;
+    }
+    return idle->screen == MOVEMENT_SCREEN_DIM ? policy.dim_brightness : policy.brightness;
+}
+
 static void render(void)
 {
     static const char *const menu[] = {"撤销最近一笔", "喂养参考", "白噪音", "数据管理", "设置"};
-    page_t appearance = s_page == PAGE_EDIT_EXIT ? s_editor_exit.editor.page
-                      : s_page == PAGE_TRANSFER && s_transfer_back == PAGE_CLOCK ? PAGE_CLOCK : s_page;
-    bool draft_theme = appearance == PAGE_SETTINGS_GROUP || settings_parent_field(appearance) != SET_ITEMS;
     feeding_view_t view = {
         .kind = FEED_UI_LIST,
-        .dark = draft_theme ? s_settings.dark : s_data.settings.dark,
+        .hints_below = is_settings_editor(s_page) || s_page == PAGE_NOISE || s_page == PAGE_RECORD_TIME ||
+                       s_page == PAGE_BIRTH_GUIDE || s_page == PAGE_BIRTH_CONFIRM || s_page == PAGE_CLEAR_RECORDS,
+        .dark = preview_settings() ? s_settings.dark : s_data.settings.dark,
         .battery = s_battery,
         .focus = s_focus,
         .editing = s_editing,
@@ -2499,9 +2548,9 @@ static void render(void)
         .attention = s_attention,
         .alarm_prompt = s_alarm_prompt,
         .sound_failed = feeding_sound_failed(),
-        .footer = s_editing ? "上下键 调整   中键 完成" : "中键 选择   长按 返回",
+        .footer = s_editing ? "上下键 调整   OK键 完成" : "OK键 选择   长按 返回",
     };
-    char title[32], subtitle[48], subtitle_detail[48], row_times[FEED_UI_ROWS_ON_SCREEN][ROW_TIME_BYTES];
+    char title[32], subtitle[48], subtitle_detail[48], row_times[FEED_UI_RECORDS_PER_PAGE][ROW_TIME_BYTES];
     switch (s_page) {
     case PAGE_HOME: {
         const feeding_record_t *latest = s_clock_ready ? feeding_latest_through(&s_data, s_now)
@@ -2556,7 +2605,7 @@ static void render(void)
         view.rows[NOISE_VOLUME].name = "播放音量";
         snprintf(view.rows[NOISE_VOLUME].value, sizeof(view.rows[0].value), "%u%%", noise_volumes[s_noise_volume]);
         if (s_focus == NOISE_PLAY) {
-            view.footer = s_noise_until ? "中键 停止   长按 返回" : "中键 播放   长按 返回";
+            view.footer = s_noise_until ? "OK键 停止   长按 返回" : "OK键 播放   长按 返回";
         }
         break;
     case PAGE_WEEK: view_week(&view, subtitle); break;
@@ -2645,7 +2694,7 @@ static void render(void)
         value_text(&view, 1, "手机直接加入");
         value_text(&view, 2, MOVEMENT_TRANSFER_HOST);
         view.focus = view.row_count;
-        view.footer = s_phone_only ? "中键 手动校时  长按 返回" : "长按中键 关闭热点";
+        view.footer = s_phone_only ? "OK键 手动校时  长按 返回" : "长按OK键 关闭热点";
         if (s_phone_only && s_transfer_synced) {
             view.subtitle = "手机时间已同步";
             view.footer = "正在关闭热点";
@@ -2777,7 +2826,8 @@ void app_main(void)
     bool wait_for_refresh = lv_display_get_event_count(display) > count;
     render();
     bsp_lvgl_unlock();
-    bsp_display_backlight(85);
+    unsigned backlight = feeding_display_policy(s_data.display).brightness;
+    bsp_display_backlight(backlight);
 
     s_queue = xQueueCreate(24, sizeof(input_t));
     bool buttons_ready = s_queue && bsp_button_init(on_button, NULL) == ESP_OK;
@@ -2870,13 +2920,11 @@ void app_main(void)
         dirty |= s_attention && sound_error != last_sound_error;
         last_sound_error = sound_error;
 
-        movement_idle_update(&idle, now);
-        if (idle.screen == MOVEMENT_SCREEN_OFF && s_page == PAGE_TRANSFER) {
-            idle.screen = MOVEMENT_SCREEN_DIM;
-        }
+        unsigned desired = update_screen(&idle, now);
         if (idle.screen == MOVEMENT_SCREEN_OFF) {
             if (previous != MOVEMENT_SCREEN_OFF) {
-                bsp_display_backlight(0);
+                backlight = 0;
+                bsp_display_backlight(backlight);
                 esp_err_t error = bsp_lvgl_set_standby(true);
                 if (error != ESP_OK) {
                     ESP_LOGW(TAG, "Display standby: %s", esp_err_to_name(error));
@@ -2899,8 +2947,9 @@ void app_main(void)
         if (waking && bsp_lvgl_set_standby(false) != ESP_OK) {
             continue;
         }
-        if (!waking && previous != idle.screen) {
-            bsp_display_backlight(idle.screen == MOVEMENT_SCREEN_DIM ? 25 : 85);
+        if (!waking && backlight != desired) {
+            backlight = desired;
+            bsp_display_backlight(backlight);
         }
         bool home_tick = s_page == PAGE_HOME && rendered_at != s_now;
         bool age_tick = (s_page == PAGE_REFERENCE || s_page == PAGE_SETTINGS_GROUP) &&
@@ -2920,7 +2969,8 @@ void app_main(void)
             for (unsigned i = 0; i < 10 && atomic_load(&s_refresh_pending); ++i) {
                 vTaskDelay(pdMS_TO_TICKS(10));
             }
-            bsp_display_backlight(idle.screen == MOVEMENT_SCREEN_DIM ? 25 : 85);
+            backlight = desired;
+            bsp_display_backlight(backlight);
             waking = false;
         }
     }

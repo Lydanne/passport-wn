@@ -12,17 +12,36 @@ _Static_assert(offsetof(feeding_data_t, birth) == 240, "NVS birth settings offse
 _Static_assert(offsetof(feeding_data_t, birth_guide_done) == 246, "NVS birth guide flag offset");
 _Static_assert(offsetof(feeding_data_t, record_keys) == 247, "NVS record keys offset");
 _Static_assert(offsetof(feeding_data_t, records) == 256, "NVS record offset");
-_Static_assert(sizeof(feeding_data_t) == 20736, "NVS snapshot layout");
+_Static_assert(offsetof(feeding_data_t, display) == 20736, "NVS v10 snapshot layout");
+_Static_assert(sizeof(feeding_data_t) == 20744, "NVS snapshot layout");
 
 // Limit CDC's first-days reminder example to the first three days.
 enum { FORMULA_FIRST_DAYS = 3, FORMULA_FIRST_WEEK = 7 };
 enum { INFANT_FORMULA_END_MONTH = 12, CDC_ROUTINE_MIN_MONTH = 2 };
+
+feeding_display_policy_t feeding_display_policy(feeding_display_settings_t settings)
+{
+    // Indices are persisted. Keep the existing order when adding options.
+    static const struct {
+        unsigned dim, off;
+    } times[] = {{7, 15}, {15, 30}, {20, 45}, {35, 60}, {95, 120}, {275, 300}};
+    _Static_assert(sizeof(times) / sizeof(*times) == FEED_TIMEOUT_COUNT, "Screen timeout options");
+    unsigned index = settings.timeout_index < FEED_TIMEOUT_COUNT ? settings.timeout_index : 2;
+    unsigned bright = settings.power_save && settings.brightness > 30 ? 30 : settings.brightness;
+    return (feeding_display_policy_t){
+        .brightness = bright,
+        .dim_brightness = bright * 3 / 10,
+        .dim_seconds = settings.power_save ? 5 : times[index].dim,
+        .off_seconds = settings.power_save ? 15 : times[index].off,
+    };
+}
 
 void feeding_defaults(feeding_data_t *data)
 {
     memset(data, 0, sizeof(*data));
     data->version = FEEDING_VERSION;
     data->record_keys = FEED_KEY_DEFAULTS;
+    data->display = (feeding_display_settings_t){.brightness = 85, .timeout_index = 2};
     data->settings.enabled = 1;
     data->settings.interval_min = 180;
     data->settings.volume = 55;
@@ -133,6 +152,9 @@ bool feeding_validate(const feeding_data_t *data)
         data->next_settled >= FEEDING_SETTLED_SLOTS || data->record_silent > 1 ||
         data->record_guard_disabled > 1 || data->birth_guide_done > 1 ||
         data->record_keys >= FEED_KEY_LIMIT ||
+        data->display.brightness < FEED_BRIGHTNESS_MIN || data->display.brightness > 100 ||
+        data->display.brightness % FEED_BRIGHTNESS_STEP || data->display.timeout_index >= FEED_TIMEOUT_COUNT ||
+        data->display.power_save > 1 ||
         data->birth.interval_mode >= FEED_INTERVAL_MODE_COUNT ||
         data->birth.birth_minute > MOVEMENT_DAY / 60 ||
         (!data->birth.birth_day && data->birth.birth_minute) ||
@@ -196,6 +218,16 @@ feeding_age_t feeding_birth_age(feeding_birth_settings_t birth, bool clock_valid
         (current.day == anniversary && now % MOVEMENT_DAY < born_at % MOVEMENT_DAY)) {
         --months;
     }
+    // Anchor each monthly anniversary to the original birthday, including short months.
+    movement_date_t anchor = born;
+    anchor.year += (born.month - 1 + months) / 12;
+    anchor.month = (born.month - 1 + months) % 12 + 1;
+    movement_date_adjust(&anchor, MOVEMENT_MONTH, 0);
+    uint32_t month_start;
+    if (!movement_date_encode(anchor, &month_start) || month_start > now) {
+        return age;
+    }
+    age.days_in_current_month = (now - month_start) / MOVEMENT_DAY;
     age.months = months;
     age.days = (now - born_at) / MOVEMENT_DAY;
     age.minutes = (now - born_at) / 60;

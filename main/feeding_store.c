@@ -112,7 +112,9 @@ esp_err_t feeding_store_open(feeding_data_t *data)
         data->next_id = initial_record_id();
         return ESP_OK;
     }
-    if (error == ESP_OK && size == sizeof(*data)) {
+    // For older blobs nvs_get_blob leaves the appended display defaults intact.
+    if (error == ESP_OK && size == offsetof(feeding_data_t, display) &&
+        data->version <= FEEDING_VERSION_WITH_RECORD_KEYS) {
         if (data->version >= FEEDING_VERSION_WITHOUT_CONFIRMATION &&
             data->version <= FEEDING_VERSION_WITH_BIRTH_GUIDE) {
             if (data->version < FEEDING_VERSION_WITH_BIRTH_GUIDE) {
@@ -124,10 +126,13 @@ esp_err_t feeding_store_open(feeding_data_t *data)
         } else if (data->version == FEEDING_VERSION_CENTER_ONLY && data->record_keys < FEED_TYPE_COUNT) {
             data->record_keys = feeding_key_set(FEED_KEY_DEFAULTS, FEED_CENTER, data->record_keys);
             data->version = FEEDING_VERSION;
+        } else if (data->version == FEEDING_VERSION_WITH_RECORD_KEYS) {
+            data->version = FEEDING_VERSION;
         }
-        if (feeding_validate(data)) {
-            return ESP_OK;
-        }
+        size = sizeof(*data);
+    }
+    if (error == ESP_OK && size == sizeof(*data) && feeding_validate(data)) {
+        return ESP_OK;
     }
     if (error == ESP_OK && size == SNAPSHOT_V01_SIZE && data->version == SNAPSHOT_V01 && migrate_v01(data)) {
         error = feeding_store_save(data);

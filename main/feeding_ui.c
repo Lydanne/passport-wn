@@ -42,7 +42,7 @@ static lv_font_t s_countdown_font;
 typedef enum { HOME_NONE, HOME_REMINDER, HOME_RECORDS } home_layout_t;
 static home_layout_t s_home_layout;
 static struct {
-    lv_obj_t *today_label, *today_count, *birth_age, *date, *battery;
+    lv_obj_t *current_time, *today_count, *birth_age, *date, *battery;
     lv_obj_t *reminder_card, *reminder_label, *reminder_time, *reminder_value, *reminder_detail;
     lv_obj_t *countdown, *seconds, *progress;
     lv_obj_t *last_time, *last_elapsed, *last_amount;
@@ -130,9 +130,11 @@ static void title(const feeding_view_t *view)
 {
     block(s_screen, 18, 13, 19, 3, 1, gold);
     text_at(s_screen, 17, 20, 206, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, view->title);
-    small(18, 54, 204, muted, view->subtitle ? view->subtitle : "");
-    if (view->subtitle_detail) {
-        small(18, 73, 204, muted, view->subtitle_detail);
+    if (!view->hints_below) {
+        small(18, 54, 204, muted, view->subtitle ? view->subtitle : "");
+        if (view->subtitle_detail) {
+            small(18, 73, 204, muted, view->subtitle_detail);
+        }
     }
     if (view->page_count) {
         char marker[24];
@@ -185,10 +187,10 @@ static void build_reminder_home(void)
     lv_obj_set_style_bg_color(s_home.progress, lv_color_hex(accent), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(s_home.progress, LV_OPA_COVER, LV_PART_INDICATOR);
 
-    small(20, 183, 96, muted, "上次喂奶");
-    s_home.last_time = text_at(s_screen, 20, 201, 98, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, "");
-    s_home.last_elapsed = text_at(s_screen, 118, 207, 102, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "");
-    s_home.last_amount = text_at(s_screen, 101, 183, 119, &feeding_font_16, ink, LV_TEXT_ALIGN_RIGHT, "");
+    s_home.last_time = small(14, 181, 100, muted, "");
+    s_home.last_elapsed = small(14, 204, 116, ink, "");
+    s_home.today_count = text_at(s_screen, 138, 204, 88, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "");
+    s_home.last_amount = text_at(s_screen, 116, 181, 110, &feeding_font_16, ink, LV_TEXT_ALIGN_RIGHT, "");
 }
 
 static void build_records_home(void)
@@ -197,6 +199,7 @@ static void build_records_home(void)
     s_records_home.title = text_at(card, 14, 12, 90, &feeding_font_16, muted, LV_TEXT_ALIGN_LEFT, "");
     s_records_home.elapsed = text_at(card, 14, 38, 184, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, "");
 
+    s_home.today_count = text_at(card, 110, 46, 88, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "");
     s_records_home.details = block(card, 14, 83, 184, 53, 0, sheet);
     block(s_records_home.details, 0, 0, 184, 1, 0, grid);
     text_at(s_records_home.details, 0, 8, 98, &feeding_font_16, muted, LV_TEXT_ALIGN_LEFT, "记录时间");
@@ -209,11 +212,10 @@ static void build_records_home(void)
 
 static void build_home(home_layout_t layout)
 {
-    s_home.today_label = small(20, 15, 34, muted, "");
-    s_home.today_count = text_at(s_screen, 58, 8, 84, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, "");
-    s_home.birth_age = small(20, 33, 114, muted, "");
+    s_home.date = small(20, 11, 98, muted, "");
+    s_home.current_time = small(20, 32, 88, ink, "");
+    s_home.birth_age = text_at(s_screen, 108, 32, 112, &feeding_font_16, ink, LV_TEXT_ALIGN_RIGHT, "");
     s_home.battery = text_at(s_screen, 141, 14, 79, &lv_font_montserrat_14, ink, LV_TEXT_ALIGN_RIGHT, "");
-    s_home.date = text_at(s_screen, 134, 33, 86, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "");
     if (layout == HOME_RECORDS) {
         build_records_home();
     } else {
@@ -225,7 +227,7 @@ static void build_home(home_layout_t layout)
                             ink, LV_TEXT_ALIGN_CENTER, "");
     s_home.record_keys = block(s_home.action_card, 0, 0, 212, 46, 0, s_palette->home_action);
     lv_obj_set_style_bg_opa(s_home.record_keys, LV_OPA_TRANSP, 0);
-    static const char *const keys[] = {"上键", "中键", "下键"};
+    static const char *const keys[] = {"上键", "OK键", "下键"};
     for (unsigned i = 0; i < FEED_KEY_COUNT; ++i) {
         int x = 1 + 70 * i;
         text_at(s_home.record_keys, x, 2, 70, &feeding_font_16, accent, LV_TEXT_ALIGN_CENTER, keys[i]);
@@ -234,10 +236,10 @@ static void build_home(home_layout_t layout)
 
     s_home.shortcuts = block(s_screen, 14, 298, 212, 20, 0, paper);
     text_at(s_home.shortcuts, 4, 0, 34, &feeding_font_16, accent, LV_TEXT_ALIGN_LEFT, "长按");
-    text_at(s_home.shortcuts, 43, 0, 51, &feeding_font_16, muted, LV_TEXT_ALIGN_LEFT, "↑七日");
-    text_at(s_home.shortcuts, 95, 0, 60, &feeding_font_16, muted, LV_TEXT_ALIGN_CENTER, "OK 菜单");
-    text_at(s_home.shortcuts, 157, 0, 51, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "↓今日");
-    s_home.attention_hint = center(14, 298, 212, &feeding_font_16, muted, "停铃后再按中键记录");
+    text_at(s_home.shortcuts, 38, 0, 48, &feeding_font_16, muted, LV_TEXT_ALIGN_LEFT, "↑七日");
+    text_at(s_home.shortcuts, 86, 0, 76, &feeding_font_16, muted, LV_TEXT_ALIGN_CENTER, "OK键菜单");
+    text_at(s_home.shortcuts, 162, 0, 48, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, "↓今日");
+    s_home.attention_hint = center(14, 298, 212, &feeding_font_16, muted, "停铃后再按OK键记录");
 }
 
 static void set_text(lv_obj_t *label, const char *value)
@@ -269,29 +271,26 @@ static void home_timestamp(char *buffer, size_t size, uint32_t stamp, const feed
 
 static void draw_home_header(const feeding_view_t *view)
 {
-    char date[32], battery[16] = "", today[20] = "", age[32] = "";
-    bool show_today = view->clock_ready && view->storage_ready;
-    if (show_today) {
-        snprintf(today, sizeof(today), "%u 次", view->today_count);
+    char date[32] = "时间待确认", clock[16] = "--:--", battery[16] = "", today[24] = "", age[48] = "";
+    if (view->clock_ready && view->storage_ready) {
+        snprintf(today, sizeof(today), "今日%u次", view->today_count);
     }
-    if (view->birth_age.known) {
-        if (view->birth_age.months) {
-            snprintf(age, sizeof(age), "宝宝 %u月龄", view->birth_age.months);
-        } else if (view->birth_age.time_known && !view->birth_age.days) {
-            if (view->birth_age.minutes < 60) {
-                snprintf(age, sizeof(age), "宝宝 %u分钟", view->birth_age.minutes);
-            } else {
-                snprintf(age, sizeof(age), "宝宝 %u小时", view->birth_age.minutes / 60);
-            }
+    feeding_age_t baby = view->birth_age;
+    if (baby.known) {
+        if (baby.days > 30) {
+            snprintf(age, sizeof(age), "%u个月%u天", baby.months, baby.days_in_current_month);
+        } else if (!baby.time_known) {
+            snprintf(age, sizeof(age), "%u日龄", baby.days);
+        } else if (baby.days) {
+            snprintf(age, sizeof(age), "%u天%u小时", baby.days, baby.minutes / 60 % 24);
         } else {
-            snprintf(age, sizeof(age), "宝宝 %u日龄", view->birth_age.days);
+            snprintf(age, sizeof(age), "%u小时%u分", baby.minutes / 60, baby.minutes % 60);
         }
     }
     if (view->clock_ready) {
         movement_date_t now = movement_date_decode(view->now);
         snprintf(date, sizeof(date), "%d月%d日", now.month, now.day);
-    } else {
-        snprintf(date, sizeof(date), "时间待确认");
+        feeding_ui_time(clock, sizeof(clock), view->now, false);
     }
     if (view->battery >= 0 && view->battery <= 100) {
         static const char *const levels[] = {
@@ -301,7 +300,7 @@ static void draw_home_header(const feeding_view_t *view)
         unsigned level = view->battery <= 5 ? 0 : (view->battery + 24) / 25;
         snprintf(battery, sizeof(battery), "%s  %d%%", levels[level], view->battery);
     }
-    set_text(s_home.today_label, show_today ? "今日" : "");
+    set_text(s_home.current_time, clock);
     set_text(s_home.today_count, today);
     set_text(s_home.birth_age, age);
     set_text(s_home.date, date);
@@ -313,7 +312,7 @@ static void draw_home_reminder(const feeding_view_t *view)
     char countdown[36] = "", seconds[8] = "", time[20] = "";
     const char *label = "下次提醒";
     const char *value = view->has_latest ? "暂未安排" : "等待首笔记录";
-    const char *detail = view->has_latest ? "可在设置中调整" : "按中键记一笔";
+    const char *detail = view->has_latest ? "可在设置中调整" : "按OK键记一笔";
     uint32_t card = sheet;
     bool show_progress = false;
     if (!view->storage_ready) {
@@ -321,7 +320,7 @@ static void draw_home_reminder(const feeding_view_t *view)
         detail = "暂时无法保存记录";
     } else if (!view->clock_ready) {
         value = "请先校时";
-        detail = "按中键打开校时";
+        detail = "按OK键打开校时";
     } else if (view->attention) {
         label = "提醒待确认";
         value = "已到时间";
@@ -420,6 +419,12 @@ static void draw_records_home(const feeding_view_t *view, const char *time, cons
     const char *headline = !view->storage_ready ? "存储不可用" : !view->clock_ready ? "请先校时"
                          : details ? elapsed : "暂无喂奶记录";
     set_text(s_records_home.title, details ? "上次喂奶" : "喂奶记录");
+    lv_point_t width, count;
+    lv_text_get_size(&width, headline, &feeding_font_24, 0, 0, INT32_MAX, LV_TEXT_FLAG_NONE);
+    lv_text_get_size(&count, lv_label_get_text(s_home.today_count), &feeding_font_16, 0, 0, INT32_MAX, LV_TEXT_FLAG_NONE);
+    bool stacked = details && view->clock_ready && width.x + count.x + 6 > 184;
+    lv_obj_set_y(s_records_home.elapsed, stacked ? 30 : 38);
+    lv_obj_set_y(s_home.today_count, !details || !view->clock_ready ? 12 : stacked ? 60 : 46);
     set_text(s_records_home.elapsed, headline);
     lv_obj_set_flag(s_records_home.details, LV_OBJ_FLAG_HIDDEN, !details);
     if (details) {
@@ -440,12 +445,9 @@ static void draw_last_feed(const feeding_view_t *view, const char *time, const c
         snprintf(amount, sizeof(amount), "%s %u mL", view->latest_amount_source, view->latest_ml);
     }
     bool dated = view->has_latest && (!view->clock_ready || view->latest / MOVEMENT_DAY != view->now / MOVEMENT_DAY);
-    const lv_font_t *last_font = dated ? &feeding_font_16 : &feeding_font_24;
-    if (lv_obj_get_style_text_font(s_home.last_time, LV_PART_MAIN) != last_font) {
-        lv_obj_set_style_text_font(s_home.last_time, last_font, LV_PART_MAIN);
-        lv_obj_set_y(s_home.last_time, last_font == &feeding_font_16 ? 207 : 201);
-    }
-    set_text(s_home.last_time, time);
+    char last[32];
+    snprintf(last, sizeof(last), "%s%s", dated || !view->has_latest ? "" : "上次 ", time);
+    set_text(s_home.last_time, last);
     set_text(s_home.last_elapsed, elapsed);
     set_text(s_home.last_amount, amount);
 }
@@ -500,14 +502,21 @@ static void draw_list(const feeding_view_t *view)
     title(view);
     enum { text_left = 23, text_right = 219, value_gap = 8 };
     const bool compact = view->row_count > 4 || view->page_count > 1;
-    const int row_height = compact ? 26 : 40;
-    const int row_step = row_height + (compact ? 3 : 5);
-    const int top = view->subtitle_detail ? 94 : compact ? 78 : 82;
-    const int line_height = lv_font_get_line_height(&feeding_font_16);
-    // A read-only list puts focus past the last item to leave every row unselected.
+    // History is already sliced into six records. Options keep a global focus across pages.
     unsigned first = view->focus < view->row_count
-        ? view->focus / FEED_UI_ROWS_ON_SCREEN * FEED_UI_ROWS_ON_SCREEN : 0;
-    for (unsigned row = 0; row < FEED_UI_ROWS_ON_SCREEN && first + row < view->row_count; ++row) {
+        ? view->focus / FEED_UI_OPTIONS_PER_PAGE * FEED_UI_OPTIONS_PER_PAGE : 0;
+    unsigned visible = LV_MIN(view->row_count - first, FEED_UI_OPTIONS_PER_PAGE);
+    int row_height = compact ? 26 : 40;
+    int row_step = row_height + (compact ? 3 : 5);
+    int top = view->subtitle_detail ? 94 : compact ? 78 : 82;
+    if (view->hints_below && visible) {
+        // Leave two lines for hints, then the notification and key guide at y=270 and 294.
+        top = 55;
+        row_step = LV_MIN(44, 168 / (int)LV_MIN(view->row_count, FEED_UI_OPTIONS_PER_PAGE));
+        row_height = row_step - (compact ? 2 : 4);
+    }
+    const int line_height = lv_font_get_line_height(&feeding_font_16);
+    for (unsigned row = 0; row < visible; ++row) {
         unsigned index = first + row;
         const feeding_ui_row_t *entry = &view->rows[index];
         int y = top + row_step * row;
@@ -538,6 +547,13 @@ static void draw_list(const feeding_view_t *view)
             lv_obj_set_height(value, line_height);
         }
         lv_obj_set_height(small(x, text_y, name_width, ink, entry->name), line_height);
+    }
+    if (view->hints_below && view->subtitle) {
+        int hint_y = top + row_step * (int)visible + 5;
+        small(18, hint_y, 204, muted, view->subtitle);
+        if (view->subtitle_detail) {
+            small(18, hint_y + 20, 204, muted, view->subtitle_detail);
+        }
     }
     footer(view);
 }
@@ -778,10 +794,10 @@ static void draw_attention(const feeding_view_t *view)
     static const struct {
         const char *title, *detail, *shortcut;
     } copy[] = {
-        [OVERLAY_RINGING] = {"已到提醒时间", "留意宝宝的饥饱信号", "中键 停铃"},
-        [OVERLAY_SOUND_FAILED] = {"已到提醒时间", "声音播放失败", "中键 确认"},
-        [OVERLAY_RECORD] = {"已确认提醒", "短按中键记一笔", "上下键 返回"},
-        [OVERLAY_RETRY] = {"保存失败", "中键重试保存", "上下键 返回"},
+        [OVERLAY_RINGING] = {"已到提醒时间", "留意宝宝的饥饱信号", "OK键 停铃"},
+        [OVERLAY_SOUND_FAILED] = {"已到提醒时间", "声音播放失败", "OK键 确认"},
+        [OVERLAY_RECORD] = {"已确认提醒", "短按OK键记一笔", "上下键 返回"},
+        [OVERLAY_RETRY] = {"保存失败", "OK键重试保存", "上下键 返回"},
     };
     unsigned state = OVERLAY_OFF;
     if (view->attention && view->kind != FEED_UI_HOME) {

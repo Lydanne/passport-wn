@@ -130,6 +130,7 @@ int main(void)
     assert(feeding_store_save(&data) == ESP_OK);
     assert(feeding_store_open(&data) == ESP_OK && data.count == 1);
     assert(data.preparation_configured && data.plans[FEEDING_PREPARATION_SLOT].water_c == 70);
+    flash_size = 20736;
     flash_data.version = FEEDING_VERSION_WITHOUT_CONFIRMATION;
     assert(feeding_store_open(&data) == ESP_OK && data.version == FEEDING_VERSION);
     assert(data.count == 1 && data.preparation_configured && !data.settings.use_fixed_fallback);
@@ -141,6 +142,7 @@ int main(void)
     data.settings.pattern = FEED_PATTERN_NURSING;
     data.clock_seed = 1000;
     assert(feeding_store_save(&data) == ESP_OK);
+    flash_size = 20736;
     flash_data.version = FEEDING_VERSION_WITH_CONFIRMATION;
     flash_data.birth_guide_done = UINT8_MAX;
     assert(feeding_store_open(&data) == ESP_OK && data.version == FEEDING_VERSION);
@@ -153,6 +155,7 @@ int main(void)
     data.plans[FEEDING_PREPARATION_SLOT] = feeding_preparation_for_save(70, FEED_BASIS_WHO);
     data.clock_seed = 0;
     assert(feeding_store_save(&data) == ESP_OK);
+    flash_size = 20736;
     flash_data.version = FEEDING_VERSION_WITH_PREPARATION_PRESETS;
     assert(feeding_store_open(&data) == ESP_OK && data.count == 1 && data.preparation_configured);
     assert(!data.birth_guide_done && !data.settings.enabled);
@@ -174,6 +177,27 @@ int main(void)
     uint8_t saved_keys = data.record_keys;
     assert(feeding_store_save(&data) == ESP_OK);
     assert(feeding_store_open(&data) == ESP_OK && data.record_keys == saved_keys);
+
+    // Upgrade the last three-button snapshot without losing records or key assignments.
+    flash_size = 20736;
+    assert(feeding_store_open(&data) == ESP_ERR_INVALID_STATE); // Truncated current snapshot.
+    flash_data.version = FEEDING_VERSION_WITH_RECORD_KEYS;
+    assert(feeding_store_open(&data) == ESP_OK && data.version == FEEDING_VERSION);
+    assert(data.record_keys == saved_keys && data.count == 1 && feeding_record_at(&data, 0)->ml == 100);
+    assert(!data.display.power_save && data.display.brightness == 85 && data.display.timeout_index == 2);
+    data.display = (feeding_display_settings_t){.brightness = 65, .timeout_index = 4, .power_save = 1};
+    assert(feeding_store_save(&data) == ESP_OK && feeding_store_open(&data) == ESP_OK);
+    assert(data.display.power_save && data.display.brightness == 65 && data.display.timeout_index == 4);
+    data.display.brightness = 0;
+    assert(!feeding_validate(&data));
+    data.display.brightness = 71;
+    assert(!feeding_validate(&data));
+    data.display.brightness = 100;
+    data.display.timeout_index = FEED_TIMEOUT_COUNT;
+    assert(!feeding_validate(&data));
+    data.display.timeout_index = 0;
+    data.display.power_save = 2;
+    assert(!feeding_validate(&data));
 
     seed_v01_snapshot();
     flash_data.version = 4;

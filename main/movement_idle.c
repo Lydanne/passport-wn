@@ -2,13 +2,18 @@
 
 void movement_idle_update(movement_idle_t *idle, int64_t now_us)
 {
+    movement_idle_update_timed(idle, now_us, MOVEMENT_DIM_AFTER_US, MOVEMENT_SLEEP_AFTER_US);
+}
+
+void movement_idle_update_timed(movement_idle_t *idle, int64_t now_us, int64_t dim_us, int64_t off_us)
+{
     int64_t inactive_us = now_us - idle->last_input_us;
     if (idle->pressed) {
         return;
     }
-    if (inactive_us >= MOVEMENT_SLEEP_AFTER_US) {
+    if (inactive_us >= off_us) {
         idle->screen = MOVEMENT_SCREEN_OFF;
-    } else if (inactive_us >= MOVEMENT_DIM_AFTER_US) {
+    } else if (inactive_us >= dim_us) {
         idle->screen = MOVEMENT_SCREEN_DIM;
     } else {
         idle->screen = MOVEMENT_SCREEN_BRIGHT;

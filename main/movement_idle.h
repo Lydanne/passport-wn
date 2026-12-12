@@ -37,6 +37,7 @@ typedef struct {
 
 // All transitions belong to the input worker. Event timestamps use the monotonic clock.
 void movement_idle_update(movement_idle_t *idle, int64_t now_us);
+void movement_idle_update_timed(movement_idle_t *idle, int64_t now_us, int64_t dim_us, int64_t off_us);
 // Enable the home gesture on a center-key press that starts on a subpage.
 movement_key_action_t movement_idle_key(movement_idle_t *idle, unsigned button,
                                         movement_key_event_t event, int64_t at_us, bool allow_home_hold);

@@ -11,25 +11,27 @@ updates the baby's age and feeding references.
 ## Quick start
 
 1. At boot, join the `Passport-WN-…` hotspot shown on the display to sync the clock.
-   Center opens Clock Setup. After the first clock setup, enter the baby's birth
+   OK opens Clock Setup. After the first clock setup, enter the baby's birth
    time for age and feeding references, or choose to fill it in later.
 2. Reminders and duplicate protection start enabled. On the lit home screen,
-   Up defaults to nursing and both Center and Down default to powdered formula.
+   Up defaults to nursing and both OK and Down default to powdered formula.
    Customize each button under Settings → Baby and Records and save. Open the log from Today's Trend to fill in the actual volume.
-3. At the deadline, a four-note chime repeats. Press Center once to stop it,
+3. At the deadline, a four-note chime repeats. Press OK once to stop it,
    release the button, and press again to log a feed. [See the reminder screens](docs/assets/feeding-assistant-guide.md#reminders)
 4. On Home, hold Up for Seven Days. Press Up or Down to choose a day, or hold
-   either to switch weeks. Press Center for the selected day's hourly chart,
-   then press Center again for its records, six per page. Hold Down on Home to
-   go directly to Today's Trend. Hold Center on Home to open the menu. Under
+   either to switch weeks. Press OK for the selected day's hourly chart,
+   then press OK again for its records, six per page. Hold Down on Home to
+   go directly to Today's Trend. Hold OK on Home to open the menu. Under
    Settings → Device and Data → Clock Setup, Auto Sync saves the phone's local time without confirmation.
    Save Settings applies the current page's edits.
 5. Choose Data Management from the main menu. Join the open hotspot shown on
    the device and use the sign-in page or the [device page](http://192.168.4.1)
    to add, filter, edit or delete entries, or transfer `.wnbak` backups. The Data
-   API tab opens the records as JSON and shows request examples. Hold Center
+   API tab opens the records as JSON and shows request examples. Hold OK
    to turn off the hotspot when done.
-6. Hold Center on Home and choose White Noise. Select Volume or Timer, press Center to edit, adjust with Up or Down and press Center to finish. Adjusting volume during playback keeps the countdown running. Select Stop and press Center to stop.
+6. Hold OK on Home and choose White Noise. Select Volume or Timer, press OK to edit, adjust with Up or Down and press OK to finish. Adjusting volume during playback keeps the countdown running. Select Stop and press OK to stop.
+
+Under Settings → Device and Data, adjust brightness and screen timeout or enable [Power Saving](docs/assets/feeding-assistant-guide.md#display-and-power-saving) to adjust both automatically.
 
 [Illustrated user guide](docs/assets/feeding-assistant-guide.md) · [Development prompt](docs/assets/feeding-assistant-prompt.md)
 

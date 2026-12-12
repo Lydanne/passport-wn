@@ -15,10 +15,10 @@ the device hotspot for clock sync or file transfer.
    time, choose Save Settings, and check and save the full timestamp on the review page.
    This sets the age, feeding references, and default volume. You can fill it
    in later under Settings → Baby and Records. If the hotspot times out before
-   sync, press Center on Home and choose Auto Sync to reopen it.
+   sync, press OK on Home and choose Auto Sync to reopen it.
 3. New devices start with formula feeding, powdered formula, and reminders
-   enabled. On Home, Up defaults to direct nursing and both Center and Down default to powdered formula.
-   Hold Center to open the menu and press Up from the first item to reach Settings.
+   enabled. On Home, Up defaults to direct nursing and both OK and Down default to powdered formula.
+   Hold OK to open the menu and press Up from the first item to reach Settings.
 
 ## Screen legend
 
@@ -30,7 +30,7 @@ interface rendered these examples with sample records.
 
 | Screen area | How to read it |
 | --- | --- |
-| Status line | Today's saved feed count, the baby's age, the date, and the battery level. After you save the birth time and set the clock, Home shows minutes in the first hour, hours until 24 hours have passed, then completed days and eventually completed months. |
+| Status line | Home shows the date above the current time on the left and battery above age on the right. Age shows hours and minutes on the first day, days and hours for 1–30 completed days, then calendar months and remaining days. Today’s count follows the elapsed time since the last feed. |
 | Reminder card | The upper-right corner gives the scheduled time, including the date when needed. The countdown emphasizes hours and minutes, with smaller seconds. When a reminder is based on the last feed, the bar fills as the interval elapses. |
 | Last feed | With reminders off, Home emphasizes the time since the last feed. The recorded time, volume, and confirmation status appear below it. |
 | Record buttons | The yellow area shows the type each short press logs. It shows the remaining wait during duplicate protection and the acknowledge action during an active reminder. |
@@ -44,26 +44,26 @@ The app rendered these screens with sample data.
 | Button on Home | Action |
 | --- | --- |
 | Press Up | By default, log direct nursing and leave the volume blank. |
-| Press Center | By default, log powdered formula. During an alert, press once to stop the sound. Release and press again to log. |
+| Press OK | By default, log powdered formula. During an alert, press once to stop the sound. Release and press again to log. |
 | Press Down | By default, log powdered formula. |
-| Hold Up | Open Seven Days, starting with the seven days ending today. Press Up or Down to choose a day within the week. Hold Up for the previous week or Down for the next week. Press Center for the selected day's hourly trend, then again for its records. |
-| Hold Down | Open Today to see feeds by hour. Press Center to open today's log. |
-| Hold Center | Open the menu. Undo Latest Feed is first. Press Up to jump to Settings at the end. |
+| Hold Up | Open Seven Days, starting with the seven days ending today. Press Up or Down to choose a day within the week. Hold Up for the previous week or Down for the next week. Press OK for the selected day's hourly trend, then again for its records. |
+| Hold Down | Open Today to see feeds by hour. Press OK to open today's log. |
+| Hold OK | Open the menu. Undo Latest Feed is first. Press Up to jump to Settings at the end. |
 
-On subpages, hold Center for about half a second and release to go back. Hold
+On subpages, hold OK for about half a second and release to go back. Hold
 it for 1.5 seconds to go home. Only unsaved changes trigger an exit prompt.
 
 ```mermaid
 flowchart TD
-    H["Home"] -->|"Press Up, Center, or Down"| R["Save a feed of the indicated type"]
+    H["Home"] -->|"Press Up, OK, or Down"| R["Save a feed of the indicated type"]
     H -->|"Hold Down"| T["Today's hourly trend"]
-    T -->|"Press Center"| L["Today's log"]
-    L -->|"Select a row and press Center"| E["Review or edit the feed"]
+    T -->|"Press OK"| L["Today's log"]
+    L -->|"Select a row and press OK"| E["Review or edit the feed"]
     H -->|"Hold Up"| W["Seven-day trend"]
     W -->|"Press Up or Down to choose a day, hold to switch weeks"| W
-    W -->|"Select a date and press Center"| D["Selected day's hourly trend"]
-    D -->|"Press Center"| P["Entries for the selected date"]
-    P -->|"Select a row and press Center"| E
+    W -->|"Select a date and press OK"| D["Selected day's hourly trend"]
+    D -->|"Press OK"| P["Entries for the selected date"]
+    P -->|"Select a row and press OK"| E
 ```
 
 ![Seven Days, the selected day's hourly chart, and its records](feeding-assistant/feature-screens.png)
@@ -73,11 +73,11 @@ flowchart TD
 - A button assigned to a specific feeding type marks that type as confirmed.
   The direct-nursing shortcut leaves the volume blank. For powdered formula or
   another selected type that matches the usual method, an available default
-  volume is prefilled for review. Direct nursing also leaves volume blank when a button follows the usual method. Press Center on an entry to check or edit it. Saving confirms
+  volume is prefilled for review. Direct nursing also leaves volume blank when a button follows the usual method. Press OK on an entry to check or edit it. Saving confirms
   changes to type or volume. Changing only the time preserves both confirmation
   states. Choose Confirm Type and Volume and then Save Record to confirm the
   filled values together. When leaving with a draft, choose to continue, save, or discard.
-- Press Center in Today to open today's records, six per page. Press Up or Down to select an entry, or
+- Press OK in Today to open today's records, six per page. Press Up or Down to select an entry, or
   hold either to switch to another recorded date or return to today. An outlined
   dot marks an entry that needs review, and a solid dot marks a confirmed entry.
   Yellow marks unedited entries and green marks manual edits. The log and trend
@@ -101,7 +101,7 @@ flowchart TD
 ## Saving settings
 
 Under Settings, choose Baby and Records, Feeding Reminders, or Device and Data.
-Each row shows its current value on the right. Open Birth Time to see and edit
+Each row shows its current value on the right. Settings show up to seven items per page, with hints below the options. Press Up on the first item to jump to the last, or Down on the last to return to the first. Open Birth Time to see and edit
 the full date and time. Once entered, the baby's age appears on Home.
 
 1. In Baby and Records → Birth Time, enter the year, month, day, hour, and
@@ -111,9 +111,9 @@ the full date and time. Once entered, the baby's age appears on Home.
 2. Choose Age-Based or Fixed Volume. Age-Based shows the volume currently
    available to prefill and leaves the field blank when no single-feed amount
    applies. Enter your preferred volume when using Fixed Volume.
-   Matching button assignments show a hint and can still be saved. In the same group, open the Up, Center, or Down button setting and use Up or Down to choose a type
+   Matching button assignments show a hint and can still be saved. In the same group, open the Up, OK, or Down button setting and use Up or Down to choose a type
    or follow the usual method.
-3. Choose Save Settings to apply edits on the current page. Holding Center returns directly if values are unchanged or restored.
+3. Choose Save Settings to apply edits on the current page. Holding OK returns directly if values are unchanged or restored.
    With pending edits, it offers Continue Editing, Save and Exit, or Exit Without Saving. A
    subpage can save its own edits while its parent has a draft. If both have
    pending edits when you go Home, the device asks about each page in turn.
@@ -123,6 +123,24 @@ the full date and time. Once entered, the baby's age appears on Home.
    closes the hotspot and returns to the previous page without confirmation.
    You can also edit the date and time directly on that page and save.
 
+## Display and power saving
+
+Under Settings → Device and Data, select Brightness or Screen Timeout. Press OK
+to edit, adjust with Up or Down, then press OK again. Choose Save Settings on
+the second page or hold OK and choose Save and Exit.
+
+- Brightness ranges from 10% to 100% in 5% steps, with a live preview.
+  Choose a timeout of 15, 30 or 45 seconds, or 1, 2 or 5 minutes. By default,
+  brightness is 85%. The display dims after 20 seconds of inactivity and
+  turns off after 45 seconds.
+- Press OK on Power Saving to cap brightness at 30%, dim after 5 seconds and
+  turn the screen off after 15 seconds. The rows show the effective values.
+  Turn Power Saving off to restore manual values. Exit Without Saving restores
+  the last saved settings.
+- Feeding reminders and white noise continue as usual. While the phone clock
+  or data management hotspot is open, the display stays dim so you can read
+  the connection details.
+
 ## Reminders
 
 Feeding reminders are enabled by default. The switch, interval, and volume are
@@ -130,10 +148,10 @@ in Settings → Feeding Reminders. When the log is empty, the same screen offers
 reminder. Once there is an entry, the latest feeding time plus the configured
 interval determines the next reminder. Volume
 zero is silent. The timer runs while the screen is off. At the deadline, a
-four-note chime repeats with a short pause until you press Center. Follow the
+four-note chime repeats with a short pause until you press OK. Follow the
 baby's hunger and fullness cues alongside reminders.
 
-Press Center once to stop the sound. Release it and press again to log a feed.
+Press OK once to stop the sound. Release it and press again to log a feed.
 On a subpage, this returns you to the previous screen with its draft intact.
 Press Up or Down at the prompt to return to that screen directly. While the
 screen is off and there is no reminder to acknowledge, the first button press
@@ -163,9 +181,9 @@ a mode in Feeding Reminders and save it.
 
 ## White noise
 
-Hold Center on Home and choose White Noise. Select Volume or Timer, press Center to edit, adjust with Up or Down and press Center to finish. Adjusting volume during playback keeps the countdown running. Select Stop and press Center to stop.
+Hold OK on Home and choose White Noise. Select Volume or Timer, press OK to edit, adjust with Up or Down and press OK to finish. Adjusting volume during playback keeps the countdown running. Select Stop and press OK to stop.
 
-Each visit starts at 15 minutes and 15% volume. Choose 15, 30, 45 or 60 minutes and 15%, 20% or 25% volume independently of reminders. Keep the device away from the baby and try the lowest volume first. Playback continues with the screen off. Press any button to wake the screen. Holding Center to exit, timer expiry or a feeding reminder stops playback without automatic restart.
+Each visit starts at 15 minutes and 15% volume. Choose 15, 30, 45 or 60 minutes and 15%, 20% or 25% volume independently of reminders. Keep the device away from the baby and try the lowest volume first. Playback continues with the screen off. Press any button to wake the screen. Holding OK to exit, timer expiry or a feeding reminder stops playback without automatic restart.
 
 ## Feeding references
 
@@ -182,8 +200,8 @@ the applicable range. [Westmead Hospital’s bottle-feeding guide, page 2](https
 General sources were checked on 2026-12-07. The CDC supplies early formula timing. Westmead Hospital supplies the first-week single-feed examples. The American Academy of Pediatrics supplies the end-of-first-month example. The Chinese National Health Commission's assessment guide gives daily milk references at defined age checkpoints, with no interpolation. [CDC breastfeeding](https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/how-much-and-how-often.html) · [CDC formula feeding](https://www.cdc.gov/infant-toddler-nutrition/formula-feeding/how-much-and-how-often.html) · [AAP formula feeding](https://www.healthychildren.org/English/ages-stages/baby/formula-feeding/Pages/amount-and-schedule-of-formula-feedings.aspx) · [Chinese National Health Commission assessment guide](https://www.urumqi.gov.cn/wlmqs/c119302/202503/46a1252c2d0e49ab9eeffe6665107d43/files/3.%E5%9B%BD%E5%AE%B6%E5%8D%AB%E7%94%9F%E5%81%A5%E5%BA%B7%E5%A7%94%E5%8A%9E%E5%85%AC%E5%8E%85%E5%85%B3%E4%BA%8E%E5%8D%B0%E5%8F%91%E5%A9%B4%E5%B9%BC%E5%84%BF%E8%90%A5%E5%85%BB%E5%96%82%E5%85%BB%E8%AF%84%E4%BC%B0%E6%9C%8D%E5%8A%A1%E6%8C%87%E5%8D%97%EF%BC%88%E8%AF%95%E8%A1%8C%EF%BC%89%E7%9A%84%E9%80%9A%E7%9F%A5.pdf) · [CDC hunger and fullness cues](https://www.cdc.gov/infant-toddler-nutrition/mealtime/signs-your-child-is-hungry-or-full.html) · [Review of stomach-capacity models](https://pubmed.ncbi.nlm.nih.gov/18436972/)
 
 1. For powdered formula, open Settings → Baby and Records → Formula Preparation.
-   Press Center on the mixing water temperature and adjust it with Up or Down.
-   Press Center to finish, then choose Save Settings. You can save
+   Press OK on the mixing water temperature and adjust it with Up or Down.
+   Press OK to finish, then choose Save Settings. You can save
    before setting the birth time or the clock.
 2. Formula Guidance defaults to Save Temperature Only. After checking the product
    instructions and applicable guidance, choose a WHO, Chinese consumer guidance,
@@ -203,7 +221,7 @@ feeding. [WHO household guidance](https://www.who.int/publications/i/item/978924
 
 ## Export, import, and upgrade
 
-1. Hold Center on Home and choose Data Management. Join the open hotspot shown on the device.
+1. Hold OK on Home and choose Data Management. Join the open hotspot shown on the device.
    One device can connect at a time. Use the sign-in page or open `http://192.168.4.1` in a browser.
    The page syncs the phone's local time when the device clock needs setting. If this is
    the first clock setup, the birth-time guide appears after you exit Data Management.
@@ -220,7 +238,7 @@ feeding. [WHO household guidance](https://www.who.int/publications/i/item/978924
    with a local entry are skipped by default. Review them and select their checkbox to include them.
    Confirm a selection that fits. A merge commits one snapshot. After an interruption, a restart
    loads either the previous or the complete new snapshot.
-5. Continue working after either transfer. Hold Center and release to return to the menu, or hold
+5. Continue working after either transfer. Hold OK and release to return to the menu, or hold
    for 1.5 seconds to go Home. The hotspot closes after accepted writes finish. A preview without
    confirmation is discarded on exit.
 
@@ -276,18 +294,19 @@ flashing the corresponding build.
 | Set the clock for the first time with the phone, manually, or through Data Management | The birth-time guide appears. Data Management shows the guide after closing the hotspot. Saving or skipping returns to where clock setup started. |
 | Choose Auto Sync in Clock Setup, connect the phone and open the page | Local time is saved automatically and the hotspot closes. A failed save keeps the previous clock and offers a retry. |
 | Change an item in a settings group, save a different item in a subpage, then leave the group | The subpage saves separately. The exit prompt lets you save or discard the group's pending edit. |
-| Press Center on the lit home screen to save a first feed on a new device | The entry uses powdered formula by default, and the next reminder countdown starts. |
+| Save 65% brightness and a two-minute timeout. Enable Power Saving, save, restart and sync the clock. | The screen shows 30% and 15 seconds. It dims after 5 seconds and turns off after 15. Wake it and disable Power Saving to restore 65% and two minutes. |
+| Press OK on the lit home screen to save a first feed on a new device | The entry uses powdered formula by default, and the next reminder countdown starts. |
 | Save a birth time and check Home across midnight and 24 hours after birth | Home keeps showing hours at midnight. At 24 hours it shows one completed day, and the reference and default volume change together. |
 | Save only a temperature in Formula Preparation, restart, and reopen the page | Settings shows the saved temperature. The reference prompts for a check, and the feeding log remains available. |
 | Log a feed, save a time correction, then select Confirm Type and Volume and save | The time correction keeps the volume unconfirmed. Saving the explicit confirmation updates the confirmed total. |
-| Set Center Button to Bottled Breast Milk and save. On Home, press Up, Center, and Down at least one minute apart | The entries are direct nursing, bottled breast milk and powdered formula. Hold Down to open Today and review the three entries. |
+| Set OK Button to Bottled Breast Milk and save. On Home, press Up, OK, and Down at least one minute apart | The entries are direct nursing, bottled breast milk and powdered formula. Hold Down to open Today and review the three entries. |
 | With duplicate protection and record sounds enabled, tap a record button within a minute of saving | The count stays the same and the device plays two short descending notes. Home shows the remaining wait before the record buttons return. |
-| Enable a reminder, let the screen turn off, and wait through several repeats | The four-note chime continues. The first press of Center stops it and leaves the count as it was. Release and press Center again to add a single feed. |
-| Turn off Feeding Reminders, save, and log another feed from Home | Home shows elapsed time, the last feeding time, and the volume status. Center logs a feed. Turn reminders back on and save to restore the countdown. |
-| Hold Up and Down on Home, then press Center on Today | Up opens the seven-day chart. Down opens today's hourly chart. Center opens today's log. Today follows the date at midnight. |
-| In Seven Days, hold Up for the previous week, press Up or Down to pick a date, then press Center twice | The first press opens the selected day's hourly chart. The second opens its records. Going back twice returns to that date and week. |
+| Enable a reminder, let the screen turn off, and wait through several repeats | The four-note chime continues. The first press of OK stops it and leaves the count as it was. Release and press OK again to add a single feed. |
+| Turn off Feeding Reminders, save, and log another feed from Home | Home shows elapsed time, the last feeding time, and the volume status. OK logs a feed. Turn reminders back on and save to restore the countdown. |
+| Hold Up and Down on Home, then press OK on Today | Up opens the seven-day chart. Down opens today's hourly chart. OK opens today's log. Today follows the date at midnight. |
+| In Seven Days, hold Up for the previous week, press Up or Down to pick a date, then press OK twice | The first press opens the selected day's hourly chart. The second opens its records. Going back twice returns to that date and week. |
 | Save at least seven feeds today, then select the seventh entry in Today's Log | The first page shows six entries. The next page shows the seventh entry and keeps the daily totals visible. |
-| Wait for a reminder while editing a feed | The first press of Center stops the sound. The second press adds one feed and preserves the draft. |
+| Wait for a reminder while editing a feed | The first press of OK stops the sound. The second press adds one feed and preserves the draft. |
 | In age-based mode, log a feed before 72 hours of age and wait for the original deadline | The current reminder sounds at its original time. New entries after 72 hours use the chosen fallback or pause reminders. |
 | Set the clock backward so a later record is temporarily in the future, then wait until its timestamp | The reminder is rescheduled when the later record becomes eligible, including while the screen is off. |
 | Update v0.1.0, v0.2.0 or v0.3.0 using the app image with a compatible layout | Records and compatible settings remain available. Previous amounts appear as unconfirmed. |

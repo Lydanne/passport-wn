@@ -211,6 +211,64 @@ static void select_editor_exit(unsigned action, int64_t at)
     press(BSP_BTN_OK, false, at);
 }
 
+static void option_navigation(void)
+{
+    int64_t at = fake_now + 1000000;
+    feeding_defaults(&s_data);
+    s_storage = true;
+    s_birth_from_guide = false;
+    unsigned writes = saves;
+    const page_t lists[] = {
+        PAGE_MENU, PAGE_SETTINGS, PAGE_NOISE, PAGE_BIRTH_GUIDE, PAGE_BIRTH_CONFIRM,
+        PAGE_CLOCK, PAGE_FIRST, PAGE_BIRTH, PAGE_PREPARATION, PAGE_EDIT_EXIT,
+        PAGE_CLEAR_RECORDS, PAGE_RECORD, PAGE_RECORD_TIME,
+    };
+    for (unsigned i = 0; i < sizeof(lists) / sizeof(*lists); ++i) {
+        go(lists[i], 0);
+        unsigned count = rows_on_page();
+        assert(count >= 2 && count <= 7);
+        press(BSP_BTN_UP, false, at);
+        assert(s_page == lists[i] && s_focus == count - 1 && !s_editing);
+        press(BSP_BTN_DOWN, false, at);
+        assert(s_page == lists[i] && !s_focus && !s_editing);
+    }
+    open_clock(PAGE_HOME);
+    press(BSP_BTN_UP, false, at);
+    render();
+    assert(s_focus == CLOCK_SAVE && view.focus == 6 && view.row_count == 7);
+    assert(view.hints_below && view.subtitle && !view.page_count);
+
+    // Page positions follow visible options, including the save action.
+    enter_settings_group(SETTINGS_FEEDING, at);
+    press(BSP_BTN_UP, false, at);
+    render();
+    assert(s_focus == SET_SAVE && view.focus + 1 == view.row_count && view.page_number == 2);
+    press(BSP_BTN_DOWN, false, at);
+    assert(s_focus == SET_BIRTH);
+    for (int i = 0; i < 6; ++i) {
+        press(BSP_BTN_DOWN, false, at);
+    }
+    render();
+    assert(view.focus == 6 && view.page_number == 1 && view.page_count == 2);
+    press(BSP_BTN_DOWN, false, at);
+    render();
+    assert(view.focus == 7 && view.page_number == 2 && s_focus == SET_SPECIAL);
+    press(BSP_BTN_UP, false, at);
+    assert(s_focus == SET_AMOUNT_MODE);
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    render();
+    assert(view.focus == 7 && view.page_number == 2 && s_focus == SET_DEFAULT_ML);
+
+    enter_settings_group(SETTINGS_REMINDER, at);
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_UP, false, at);
+    render();
+    assert(!s_settings.enabled && s_focus == SET_SAVE && view.row_count == 2 && !view.page_count);
+    press(BSP_BTN_DOWN, false, at);
+    assert(s_focus == SET_ENABLED && saves == writes);
+}
+
 static void settings_exit_and_phone_clock(void)
 {
     const int64_t second = 1000000;
@@ -414,7 +472,7 @@ static void home_record_shortcuts(void)
     assert(s_focus == SET_UP_RECORD);
     press(BSP_BTN_DOWN, false, at);
     render();
-    assert(s_focus == SET_CENTER_RECORD && !strcmp(view.rows[view.focus].name, "中键记录"));
+    assert(s_focus == SET_CENTER_RECORD && !strcmp(view.rows[view.focus].name, "OK键记录"));
     assert(!strcmp(view.rows[view.focus].value, "type"));
     assert(view.subtitle && !strcmp(view.subtitle, "与下键方式相同"));
     press(BSP_BTN_OK, false, at);
@@ -652,6 +710,105 @@ static const feeding_ui_row_t *setting_row(unsigned field)
         }
     }
     return NULL;
+}
+
+static void display_settings(void)
+{
+    const int64_t second = 1000000;
+    int64_t at = fake_now + second;
+    feeding_defaults(&s_data);
+    s_storage = true;
+    s_attention = false;
+    s_alarm_prompt = FEED_ALARM_PROMPT_NONE;
+    movement_idle_t idle = {.last_input_us = at};
+    enter_settings_group(SETTINGS_DEVICE, at);
+    assert(update_screen(&idle, at + 20 * second - 1) == 85);
+    assert(update_screen(&idle, at + 20 * second) == 25);
+    assert(update_screen(&idle, at + 45 * second) == 0);
+
+    // Brightness previews survive the exit prompt, then revert when discarded.
+    s_focus = SET_BRIGHTNESS;
+    press(BSP_BTN_OK, false, at);
+    assert(repeat_field());
+    press(BSP_BTN_DOWN, false, at);
+    press(BSP_BTN_OK, false, at);
+    assert(update_screen(&idle, at) == 80 && s_data.display.brightness == 85);
+    press(BSP_BTN_OK, true, at);
+    assert(update_screen(&idle, at) == 80);
+    select_editor_exit(EDIT_EXIT_DISCARD, at);
+    assert(update_screen(&idle, at) == 85 && s_page == PAGE_SETTINGS);
+
+    enter_settings_group(SETTINGS_DEVICE, at);
+    s_focus = SET_BRIGHTNESS;
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_UP, false, at);
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    assert(s_focus == SET_SCREEN_TIMEOUT);
+    press(BSP_BTN_OK, false, at);
+    const unsigned durations[] = {60, 120, 300, 15, 30, 45, 60};
+    for (unsigned i = 0; i < sizeof(durations) / sizeof(*durations); ++i) {
+        press(BSP_BTN_UP, false, at);
+        assert(update_screen(&idle, at + durations[i] * second - 1) == 27);
+        assert(update_screen(&idle, at + durations[i] * second) == 0);
+    }
+    press(BSP_BTN_OK, false, at);
+    render();
+    assert(!strcmp(setting_row(SET_SCREEN_TIMEOUT)->value, "1 分钟"));
+    fail_save = true;
+    save_settings_from_page(at);
+    assert(s_page == PAGE_SETTINGS_GROUP && s_data.display.brightness == 85 && settings_changed());
+    fail_save = false;
+    save_settings_from_page(at);
+    assert(flash.display.brightness == 90 && flash.display.timeout_index == 3);
+
+    enter_settings_group(SETTINGS_DEVICE, at);
+    s_focus = SET_POWER_SAVE;
+    press(BSP_BTN_OK, false, at);
+    render();
+    assert(!strcmp(setting_row(SET_BRIGHTNESS)->value, "30%"));
+    assert(!strcmp(setting_row(SET_SCREEN_TIMEOUT)->value, "15 秒"));
+    assert(view.subtitle_detail && view.hints_below);
+    for (int i = 0; i < 2; ++i) {
+        press(BSP_BTN_DOWN, false, at);
+        press(BSP_BTN_OK, false, at);
+        assert(!s_editing && s_notice);
+    }
+    press(BSP_BTN_UP, false, at);
+    assert(!s_notice);
+    save_settings_from_page(at);
+    assert(flash.display.power_save && flash.display.brightness == 90 && flash.display.timeout_index == 3);
+    assert(update_screen(&idle, at + 5 * second - 1) == 30);
+    assert(update_screen(&idle, at + 5 * second) == 9);
+    assert(update_screen(&idle, at + 15 * second) == 0);
+    at += 16 * second;
+    assert(movement_idle_key(&idle, BSP_BTN_OK, MOVEMENT_KEY_PRESS, at, false) == MOVEMENT_KEY_NONE);
+    assert(update_screen(&idle, at) == 30);
+    assert(movement_idle_key(&idle, BSP_BTN_OK, MOVEMENT_KEY_RELEASE, at, false) == MOVEMENT_KEY_NONE);
+    go(PAGE_TRANSFER, 0);
+    assert(update_screen(&idle, at + 15 * second) == 9 && idle.screen == MOVEMENT_SCREEN_DIM);
+
+    enter_settings_group(SETTINGS_DEVICE, at);
+    s_focus = SET_POWER_SAVE;
+    press(BSP_BTN_OK, false, at);
+    assert(update_screen(&idle, at) == 90 && update_screen(&idle, at + 60 * second) == 0);
+    s_focus = SET_BRIGHTNESS;
+    press(BSP_BTN_OK, false, at);
+    for (int i = 0; i < 3; ++i) {
+        press(BSP_BTN_UP, false, at);
+    }
+    assert(update_screen(&idle, at) == 100);
+    for (int i = 0; i < 20; ++i) {
+        press(BSP_BTN_DOWN, false, at);
+    }
+    press(BSP_BTN_OK, false, at);
+    assert(update_screen(&idle, at) == FEED_BRIGHTNESS_MIN);
+    s_focus = SET_POWER_SAVE;
+    press(BSP_BTN_OK, false, at);
+    assert(update_screen(&idle, at) == FEED_BRIGHTNESS_MIN);
+    press(BSP_BTN_OK, true, at);
+    select_editor_exit(EDIT_EXIT_DISCARD, at);
+    assert(update_screen(&idle, at) == 30);
 }
 
 static void web_request(feeding_web_request_t *request)
@@ -942,7 +1099,7 @@ static void newborn_transition(void)
     enter_settings_group(SETTINGS_FEEDING, at);
     press(BSP_BTN_OK, false, at);
     render();
-    assert(s_page == PAGE_BIRTH && view.page_count == 2 && view.row_count == 7);
+    assert(s_page == PAGE_BIRTH && !view.page_count && view.row_count == 7 && view.hints_below);
     assert(strcmp(view.rows[MOVEMENT_HOURS].name, "小时") == 0);
     assert(strcmp(view.rows[MOVEMENT_MINUTES].name, "分钟") == 0);
     s_date.minute = 46;
@@ -1814,11 +1971,11 @@ int main(void)
     enter_settings_group(SETTINGS_DEVICE, fake_now);
     s_focus = SET_RECORD_GUARD;
     render();
-    assert(!view.page_number && !view.page_count && view.row_count == 6);
+    assert(view.page_number == 1 && view.page_count == 2 && view.row_count == 9 && view.focus == 6);
     s_focus = SET_CLEAR_RECORDS;
     render();
-    assert(!view.page_count && view.focus == 4 && view.row_count == 6);
-    assert(!strcmp(view.rows[5].name, "保存设置"));
+    assert(view.page_number == 2 && view.page_count == 2 && view.focus == 7 && view.row_count == 9);
+    assert(!strcmp(view.rows[view.row_count - 1].name, "保存设置"));
     enter_settings_group(SETTINGS_REMINDER, fake_now);
     s_focus = SET_VOLUME;
     press(BSP_BTN_OK, false, fake_now);
@@ -1826,7 +1983,7 @@ int main(void)
     press(BSP_BTN_OK, false, fake_now);
     render();
     assert(view.row_count == 5 && !view.page_count);
-    assert(!strcmp(view.footer, "中键 选择   长按 退出") && !flash.settings.volume);
+    assert(!strcmp(view.footer, "OK键 选择   长按 退出") && !flash.settings.volume);
     press(BSP_BTN_OK, true, fake_now);
     assert(s_page == PAGE_EDIT_EXIT && s_focus == EDIT_EXIT_CONTINUE);
     press(BSP_BTN_DOWN, false, fake_now);
@@ -1906,7 +2063,7 @@ int main(void)
     press(BSP_BTN_OK, false, fake_now);
     render();
     assert(!strcmp(view.subtitle, "修改待保存") && !strcmp(view.subtitle_detail, "当前年龄无自动间隔"));
-    assert(!strcmp(view.footer, "中键 选择   长按 退出"));
+    assert(!strcmp(view.footer, "OK键 选择   长按 退出"));
     assert(!strcmp(setting_row(SET_INTERVAL_MODE)->value, "按龄"));
     return_home(fake_now);
     assert(s_page == PAGE_EDIT_EXIT && s_focus == EDIT_EXIT_CONTINUE);
@@ -2029,7 +2186,7 @@ int main(void)
     press(BSP_BTN_UP, false, clear_at);
     assert(s_focus == SET_CLEAR_RECORDS);
     render();
-    assert(!view.page_count && view.focus == 4);
+    assert(view.page_number == 2 && view.page_count == 2 && view.focus == 7);
     press(BSP_BTN_OK, false, clear_at);
     render();
     assert(s_page == PAGE_CLEAR_RECORDS && view.focus == CLEAR_CANCEL && view.row_count == CLEAR_ITEMS);
@@ -2155,6 +2312,8 @@ int main(void)
     data_management_session();
     web_record_add_and_edit();
     reminder_settings_home();
+    option_navigation();
+    display_settings();
     settings_exit_and_phone_clock();
     home_record_shortcuts();
     home_trend_shortcuts();

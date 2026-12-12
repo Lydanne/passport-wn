@@ -210,7 +210,7 @@ static void draw_home(const movement_view_t *view)
         LEFT(24, 219, 88, INK, "-");
         LEFT(132, 219, 88, INK, "-");
     }
-    action(view->clock_ready ? "中键记录  长按菜单" : "中键校时  长按上键同步",
+    action(view->clock_ready ? "OK键记录  长按菜单" : "OK键校时  长按上键同步",
            view->store_ready);
     CENTER(18, 293, 204, MUTED, "上键趋势  下键今日");
 }
@@ -258,7 +258,7 @@ static void draw_week(const movement_view_t *view)
                   selected ? ACCENT : MUTED, "%02d", date.day);
         }
     }
-    footer("上下选日 长按换周 中键分布", back_hint);
+    footer("上下选日 长按换周 OK键分布", back_hint);
 }
 
 static void first_and_last(const movement_day_stats_t *day, int y)
@@ -343,9 +343,9 @@ static void draw_distribution(const movement_view_t *view)
         draw_hour_reference(&view->hour_reference);
     }
     if (!today) {
-        CENTER(18, 280, 204, INK, view->day.total ? "上旧下新  中键明细" : "上旧下新");
+        CENTER(18, 280, 204, INK, view->day.total ? "上旧下新  OK键明细" : "上旧下新");
     } else if (view->day.total) {
-        CENTER(18, 280, 204, INK, "中键明细");
+        CENTER(18, 280, 204, INK, "OK键明细");
     }
     CENTER(18, 299, 204, MUTED, "%s", back_hint);
 }
@@ -362,7 +362,7 @@ static void draw_backup(const movement_view_t *view)
         LEFT(18, 189, 204, MUTED, "网页未弹出时打开");
         LEFT(18, 212, 204, INK, "http://" MOVEMENT_TRANSFER_HOST);
         if (view->phone_clock) {
-            LEFT(18, 239, 204, MUTED, "中键手动校时");
+            LEFT(18, 239, 204, MUTED, "OK键手动校时");
         }
         box(18, 268, 204, 1, 0, GRID);
         if (view->backup_seconds) {
@@ -377,7 +377,7 @@ static void draw_backup(const movement_view_t *view)
         box(16, 89, 208, 93, 10, ROSE);
         CENTER(18, 106, 204, INK, "可导入 %u 笔", view->backup_count);
         CENTER(18, 139, 204, MUTED, "保留已有记录");
-        action("中键确认导入", true);
+        action("OK键确认导入", true);
         CENTER(18, 296, 204, MUTED, "%s", cancel_hint);
         return;
     case MOVEMENT_BACKUP_SAVED:
@@ -454,7 +454,7 @@ static void draw_menu(const movement_view_t *view)
     if (message) {
         CENTER(18, 244, 204, ACCENT, "%s", message);
     }
-    footer("上下键选择  中键进入", back_hint);
+    footer("上下键选择  OK键进入", back_hint);
 }
 
 static void draw_settings(const movement_view_t *view)
@@ -484,14 +484,14 @@ static void draw_settings(const movement_view_t *view)
     box(16, 229, 208, 34, 8, ready_to_clear ? ROSE : SHEET);
     CENTER(18, 236, 204, ready_to_clear ? ACCENT : MUTED, "清空记录");
 
-    const char *hint = "上下键选择  中键调整";
+    const char *hint = "上下键选择  OK键调整";
     if (!view->store_ready) {
         hint = "清空未完成，请重启";
     } else if (ready_to_clear) {
         hint = view->notice == MOVEMENT_NOTICE_CLEARED || view->notice == MOVEMENT_NOTICE_NO_RECORD
-               ? status(view) : "上下键选择  中键进入";
+               ? status(view) : "上下键选择  OK键进入";
     } else if (ready_to_save) {
-        hint = view->notice == MOVEMENT_NOTICE_SETTINGS_SAVE_FAILED ? "保存失败，按中键重试" : "上下键选择  中键保存";
+        hint = view->notice == MOVEMENT_NOTICE_SETTINGS_SAVE_FAILED ? "保存失败，按OK键重试" : "上下键选择  OK键保存";
     }
     footer(hint, cancel_hint);
 }
@@ -512,7 +512,7 @@ static void draw_clear_records(const movement_view_t *view)
     CENTER(18, 192, 204, cancel_selected ? SHEET : INK, "取消");
     box(16, 226, 208, 34, 8, cancel_selected ? SHEET : ROSE);
     CENTER(18, 233, 204, cancel_selected ? MUTED : ACCENT, "确认清空");
-    footer("上下键选择  中键确认", cancel_hint);
+    footer("上下键选择  OK键确认", cancel_hint);
 }
 
 static void draw_clock(const movement_view_t *view)
@@ -531,10 +531,10 @@ static void draw_clock(const movement_view_t *view)
     }
     if (view->edit_field == MOVEMENT_CONFIRM_TIME) {
         box(16, 238, 208, 27, 7, INK);
-        CENTER(18, 240, 204, SHEET, "校对完成后按中键确认");
+        CENTER(18, 240, 204, SHEET, "校对完成后按OK键确认");
         footer("上键返回修改", cancel_hint);
     } else {
-        footer("上下键调整  中键下一项", cancel_hint);
+        footer("上下键调整  OK键下一项", cancel_hint);
     }
 }
 
@@ -546,7 +546,7 @@ static void draw_undo(const movement_view_t *view)
     CENTER(18, 104, 204, ACCENT, "删除最近记录？");
     CENTER(18, 137, 204, INK, "%04d-%02d-%02d", date.year, date.month, date.day);
     CENTER(18, 162, 204, INK, "%02d:%02d:%02d", date.hour, date.minute, date.second);
-    action("中键确认撤销", view->store_ready);
+    action("OK键确认撤销", view->store_ready);
     CENTER(18, 293, 204, MUTED, "%s", cancel_hint);
 }
 

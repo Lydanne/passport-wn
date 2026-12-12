@@ -2,7 +2,7 @@
 
 #include "feeding_model.h"
 
-enum { FEED_UI_MAX_ROWS = 11, FEED_UI_ROWS_ON_SCREEN = 6 };
+enum { FEED_UI_MAX_ROWS = 11, FEED_UI_RECORDS_PER_PAGE = 6, FEED_UI_OPTIONS_PER_PAGE = 7 };
 
 typedef enum {
     FEED_UI_HOME, FEED_UI_LIST, FEED_UI_WEEK, FEED_UI_HOURS, FEED_UI_REFERENCE,
@@ -42,7 +42,7 @@ typedef struct {
     feeding_alarm_state_t alarm;
     unsigned focus, row_count;
     unsigned page_number, page_count;
-    bool editing;
+    bool editing, hints_below;
     feeding_ui_row_t rows[FEED_UI_MAX_ROWS];
     int week_end, week_last_day;
     feeding_day_t week[MOVEMENT_WEEK_DAYS];
