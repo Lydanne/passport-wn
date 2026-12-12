@@ -159,6 +159,22 @@ int main(void)
     assert(data.plans[FEEDING_PREPARATION_SLOT].water_c == 70);
     assert(!data.plans[FEEDING_PREPARATION_SLOT].reference[0]);
 
+    flash_data.version = FEEDING_VERSION_WITH_BIRTH_GUIDE;
+    flash_data.birth_guide_done = 1;
+    flash_data.record_keys = FEED_TYPE_POWDER; // This was a padding byte in version 8.
+    assert(feeding_store_open(&data) == ESP_OK && data.version == FEEDING_VERSION);
+    assert(data.birth_guide_done && data.record_keys == FEED_KEY_DEFAULTS && data.count == 1);
+    assert(data.settings.pattern == FEED_PATTERN_NURSING && feeding_record_at(&data, 0)->ml == 100);
+    flash_data.version = FEEDING_VERSION_CENTER_ONLY;
+    flash_data.record_keys = FEED_TYPE_MIXED;
+    assert(feeding_store_open(&data) == ESP_OK);
+    assert(feeding_key_type(data.record_keys, FEED_CENTER) == FEED_TYPE_MIXED);
+    data.record_keys = feeding_key_set(data.record_keys, FEED_UP, FEED_TYPE_LIQUID);
+    data.record_keys = feeding_key_set(data.record_keys, FEED_DOWN, FEED_TYPE_UNKNOWN);
+    uint8_t saved_keys = data.record_keys;
+    assert(feeding_store_save(&data) == ESP_OK);
+    assert(feeding_store_open(&data) == ESP_OK && data.record_keys == saved_keys);
+
     seed_v01_snapshot();
     flash_data.version = 4;
     assert(feeding_store_open(&data) == ESP_ERR_INVALID_STATE);

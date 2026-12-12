@@ -20,6 +20,8 @@ static sound_request_t queued;
 static bool has_request, stop_on_retry, heard_late;
 static unsigned writes, opens, sleeps, retries, stop_at, fail_at;
 static uint8_t current_volume;
+static unsigned noise_blocks;
+static int noise_peak;
 
 QueueHandle_t xQueueCreate(unsigned length, unsigned size)
 {
@@ -82,7 +84,27 @@ esp_err_t bsp_audio_write(const void *pcm, size_t bytes)
 {
     assert(bytes == FRAMES * sizeof(int16_t));
     ++writes;
-    assert(writes <= (stop_at ? stop_at : 7));
+    assert(noise_blocks || writes <= (stop_at ? stop_at : 7));
+    if (noise_blocks) {
+        const int16_t *samples = pcm;
+        assert(writes <= noise_blocks);
+        if (writes == 1) {
+            assert(samples[0] == 0 && current_volume == 15);
+            feeding_noise_set_volume(20);
+            feeding_noise_set_volume(100);
+        } else {
+            assert(current_volume == 20);
+        }
+        if (writes == noise_blocks) {
+            assert(samples[FRAMES - 1] == 0);
+        }
+        for (unsigned i = 0; i < FRAMES; ++i) {
+            assert(samples[i] >= -8192 && samples[i] < 8192);
+            if (samples[i] > noise_peak) {
+                noise_peak = samples[i];
+            }
+        }
+    }
     if (writes == fail_at) {
         return ESP_FAIL;
     }
@@ -151,5 +173,23 @@ int main(void)
     feeding_sound_blocked();
     play_until_idle();
     assert(writes == 7 && opens == 1 && sleeps == 1 && current_volume == RECORD_VOLUME);
+    reset_playback();
+    assert(!feeding_sound_noise(26, 15) && !feeding_sound_noise(15, 0));
+    noise_blocks = 60 * SAMPLE_RATE / FRAMES;
+    assert(feeding_sound_noise(15, 1));
+    play_until_idle();
+    assert(writes == noise_blocks && noise_peak > 8000 && current_volume == 20 && !feeding_noise_failed());
+    noise_blocks = 0;
+    reset_playback();
+    fail_at = 2;
+    assert(feeding_sound_noise(20, 15));
+    play_until_idle();
+    assert(feeding_noise_failed() && !retries);
+    reset_playback();
+    stop_at = 4;
+    assert(feeding_sound_noise(15, 60));
+    play_until_idle();
+    assert(writes == 4 && !feeding_noise_failed());
+    puts("White noise duration, amplitude, failure and cancellation: PASS");
     puts("Feeding reminder loop, cancellation, retry, mute, and record cues: PASS");
 }

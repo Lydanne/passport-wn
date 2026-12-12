@@ -75,6 +75,7 @@ static bool migrate_v01(feeding_data_t *data)
 
     memset(data, 0, offsetof(feeding_data_t, records));
     data->version = FEEDING_VERSION;
+    data->record_keys = FEED_KEY_DEFAULTS;
     data->clock_seed = old.clock_seed;
     data->settings = (feeding_settings_t){
         .first_at = old.settings.first_at, .interval_min = old.settings.interval_min,
@@ -113,9 +114,15 @@ esp_err_t feeding_store_open(feeding_data_t *data)
     }
     if (error == ESP_OK && size == sizeof(*data)) {
         if (data->version >= FEEDING_VERSION_WITHOUT_CONFIRMATION &&
-            data->version <= FEEDING_VERSION_WITH_PREPARATION_PRESETS) {
-            // The guide flag occupies padding in earlier snapshots with the same layout.
-            data->birth_guide_done = data->clock_seed || data->birth.birth_day;
+            data->version <= FEEDING_VERSION_WITH_BIRTH_GUIDE) {
+            if (data->version < FEEDING_VERSION_WITH_BIRTH_GUIDE) {
+                data->birth_guide_done = data->clock_seed || data->birth.birth_day;
+            }
+            // Earlier snapshots used this byte as padding.
+            data->record_keys = FEED_KEY_DEFAULTS;
+            data->version = FEEDING_VERSION;
+        } else if (data->version == FEEDING_VERSION_CENTER_ONLY && data->record_keys < FEED_TYPE_COUNT) {
+            data->record_keys = feeding_key_set(FEED_KEY_DEFAULTS, FEED_CENTER, data->record_keys);
             data->version = FEEDING_VERSION;
         }
         if (feeding_validate(data)) {
