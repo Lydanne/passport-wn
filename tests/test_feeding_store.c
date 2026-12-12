@@ -248,9 +248,22 @@ int main(void)
     flash_data.version = FEEDING_VERSION_WITH_PREFILLS;
     flash_size = 20768;
     assert(feeding_store_open(&data) == ESP_OK && data.retained.due == 7800);
+    assert(data.record_volume == 45);
     assert(feeding_append(&data, (feeding_record_t){.type = FEED_TYPE_NURSING, .stamp = 8100}));
     feeding_alarm_rebase(&alarm, &data, true, 8100);
     assert(!alarm.due);
+    // v13 already uses per-type scheduling. Ignore its padding without reviving a paused reminder.
+    flash_size = sizeof(flash_data);
+    flash_data.version = FEEDING_VERSION_WITH_RECENT;
+    flash_data.record_silent = 1;
+    flash_data.record_volume = 0xff;
+    assert(feeding_store_open(&data) == ESP_OK && data.version == FEEDING_VERSION);
+    assert(data.record_volume == 45 && data.record_silent && !data.retained.record_id);
+    assert(data.count == 1 && feeding_latest(&data)->stamp == 600);
+    data.record_volume = 25;
+    assert(feeding_store_save(&data) == ESP_OK);
+    assert(feeding_store_open(&data) == ESP_OK && data.record_silent && data.record_volume == 25);
+
     seed_v01_snapshot();
     flash_data.version = 4;
     assert(feeding_store_open(&data) == ESP_ERR_INVALID_STATE);
@@ -263,6 +276,7 @@ int main(void)
     assert(flash_data.version == FEEDING_VERSION && flash_size == sizeof(data));
     assert(data.count == 2 && data.clock_seed == 100 * MOVEMENT_DAY + 50000);
     assert(data.settings.enabled && data.settings.dark && data.settings.volume == 48);
+    assert(data.record_volume == 45);
     assert(data.settings.interval_min == 155 && data.settings.first_at == 100 * MOVEMENT_DAY + 60000);
     assert(data.settings.formula_type == FEED_TYPE_LIQUID && data.settings.pattern == FEED_PATTERN_FORMULA);
     assert(data.birth_guide_done && data.birth.birth_day == 101 && !data.birth.birth_minute);

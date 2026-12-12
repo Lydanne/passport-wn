@@ -543,7 +543,7 @@ static void draw_home(const feeding_view_t *view, home_layout_t layout)
     }
 
     const char *action = "", *feedback = "", *shortcut = "长按 ↑七日 OK键菜单 ↓今日";
-    char wait[32] = "";
+    char wait[64] = "";
     if (view->attention) {
         bool silent = view->sound_failed || view->alarm_muted;
         action = silent ? "OK键 确认" : "OK键 停铃";
@@ -555,7 +555,11 @@ static void draw_home(const feeding_view_t *view, home_layout_t layout)
         shortcut = "长按OK键打开菜单";
     } else if (view->record_wait) {
         feedback = view->notice ? view->notice : "防误记录中";
-        snprintf(wait, sizeof(wait), "%u 秒后可再记", view->record_wait);
+        if (view->review_key) {
+            snprintf(wait, sizeof(wait), "%s看明细 · %u秒后可记", view->review_key, view->record_wait);
+        } else {
+            snprintf(wait, sizeof(wait), "%u 秒后可再记", view->record_wait);
+        }
     }
     if (view->notice && !view->attention && !*wait) {
         shortcut = view->notice;

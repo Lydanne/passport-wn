@@ -104,8 +104,9 @@ esp_err_t feeding_store_save(const feeding_data_t *data)
     return ESP_OK;
 }
 
-void feeding_sound_saved(void) { ++confirmations; }
-void feeding_sound_blocked(void) { ++rejections; }
+static uint8_t confirmation_volume, rejection_volume;
+void feeding_sound_saved(uint8_t volume) { confirmation_volume = volume; ++confirmations; }
+void feeding_sound_blocked(uint8_t volume) { rejection_volume = volume; ++rejections; }
 
 void feeding_sound_start(uint8_t volume)
 {
@@ -694,7 +695,7 @@ static void profile_schedule(void)
             assert(poll_alarm(at) && s_attention);
             acknowledge();
             s_alarm_prompt = FEED_ALARM_PROMPT_RECORD;
-            record_now(FEED_TYPE_UNKNOWN, at, at);
+            record_now(FEED_CENTER, at, at);
             assert(s_page == PAGE_SCHEDULE && flash.count == 2);
             due += 180 * 60;
         }
@@ -2121,6 +2122,157 @@ static void trend_filter_navigation(void)
     assert(s_page == PAGE_HOME);
 }
 
+static void review_during_duplicate_protection(void)
+{
+    const int64_t second = 1000000;
+    const bsp_btn_t buttons[] = {BSP_BTN_UP, BSP_BTN_OK, BSP_BTN_DOWN};
+    const char *const labels[] = {"上键", "OK键", "下键"};
+    uint32_t stamp;
+    assert(movement_date_encode((movement_date_t){2026, 12, 12, 23, 59, 59}, &stamp));
+    for (unsigned i = 0; i < FEED_KEY_COUNT; ++i) {
+        int64_t at = fake_now + second;
+        feeding_defaults(&s_data);
+        s_data.birth_guide_done = 1;
+        s_data.settings.enabled = i != FEED_DOWN;
+        s_data.prefs.ml[FEED_TYPE_POWDER - FEED_TYPE_EXPRESSED] = 90;
+        // Two explicit keys and Follow Default all resolve to powdered formula.
+        s_data.record_keys = feeding_key_set(FEED_KEY_DEFAULTS, FEED_UP, FEED_TYPE_POWDER);
+        assert(apply_clock((movement_clock_sample_t){stamp, at}, at));
+        go(PAGE_HOME, 0);
+        press(buttons[i], false, at);
+        feeding_record_t saved = *feeding_latest(&flash);
+        assert(saved.ml == 90 && !(saved.flags & FEED_RECORD_AMOUNT_CONFIRMED));
+        unsigned writes = saves, blocked = rejections, tones = confirmations;
+        uint32_t due = s_alarm.due;
+        at += second;
+        poll_alarm(at);
+        render();
+        assert(view.today_count == 0 && view.record_wait == 59 && !strcmp(view.review_key, labels[i]));
+        press(buttons[(i + 1) % FEED_KEY_COUNT], false, at);
+        assert(s_page == PAGE_HOME && rejections == blocked + 1);
+        press(buttons[i], false, at);
+        render();
+        assert(s_page == PAGE_RECORD && s_record.id == saved.id && view.focus == RECORD_CONFIRM);
+        assert(view.row_count == 4 && !strcmp(view.rows[view.focus].name, "确认并保存"));
+        assert(saves == writes && rejections == blocked + 1 && confirmations == tones);
+        press(BSP_BTN_OK, true, at);
+        assert(s_page == PAGE_HOME && saves == writes && feeding_latest(&flash)->flags == saved.flags);
+
+        // A failed confirmation must preserve the draft without inserting a second entry.
+        press(buttons[i], false, at);
+        fail_save = true;
+        press(BSP_BTN_OK, false, at);
+        assert(s_page == PAGE_RECORD && saves == writes && feeding_latest(&flash)->flags == saved.flags);
+        fail_save = false;
+        press(BSP_BTN_OK, false, at);
+        render();
+        const feeding_record_t *confirmed = feeding_latest(&flash);
+        assert(s_page == PAGE_HOME && saves == writes + 1 && flash.count == 1);
+        assert(confirmed->id == saved.id && confirmed->stamp == saved.stamp && !confirmed->edited_at);
+        assert((confirmed->flags & FEED_RECORD_TYPE_CONFIRMED) && (confirmed->flags & FEED_RECORD_AMOUNT_CONFIRMED));
+        assert(view.record_wait == 59 && s_alarm.due == due && confirmations == tones);
+
+        // Reopening an already confirmed feed is harmless, including at the last protected second.
+        at += 58 * second;
+        press(buttons[i], false, at);
+        assert(s_page == PAGE_RECORD);
+        press(BSP_BTN_OK, false, at);
+        assert(s_page == PAGE_HOME && saves == writes + 1);
+        press(buttons[i], false, at + second);
+        assert(s_page == PAGE_HOME && flash.count == 2 && feeding_latest(&flash)->id != saved.id);
+    }
+
+    int64_t at = fake_now + second;
+    press(BSP_BTN_DOWN, false, at);
+    assert(s_page == PAGE_RECORD);
+    s_focus = RECORD_AMOUNT;
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_UP, false, at);
+    press(BSP_BTN_OK, true, at);
+    assert(s_page == PAGE_EDIT_EXIT && s_editor_exit.destination.page == PAGE_HOME);
+    select_editor_exit(EDIT_EXIT_DISCARD, at);
+    assert(s_page == PAGE_HOME && feeding_latest(&flash)->ml == 90);
+    press(BSP_BTN_DOWN, false, at);
+    s_focus = RECORD_AMOUNT;
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_UP, false, at);
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    press(BSP_BTN_OK, false, at);
+    assert(s_page == PAGE_HOME && flash.count == 2 && feeding_latest(&flash)->ml == 91);
+
+    // A same-second replacement (such as a web entry) cannot inherit the shortcut.
+    feeding_record_t replacement = {.type = FEED_TYPE_POWDER, .stamp = feeding_latest(&flash)->stamp};
+    assert(feeding_append(&s_data, replacement));
+    poll_alarm(at);
+    render();
+    assert(view.record_wait && !view.review_key);
+    press(BSP_BTN_DOWN, false, at);
+    assert(s_page == PAGE_HOME && s_data.count == 3 && !strcmp(s_notice, "本次未记"));
+}
+
+static void record_sound_settings(void)
+{
+    int64_t at = fake_now + 1000000;
+    feeding_defaults(&s_data);
+    s_data.birth_guide_done = 1;
+    s_data.settings.volume = 70;
+    assert(apply_clock((movement_clock_sample_t){75 * MOVEMENT_DAY, at}, at));
+    enter_settings_group(SETTINGS_DEVICE, at);
+    s_focus = SET_RECORD_SOUND;
+    press(BSP_BTN_DOWN, false, at);
+    render();
+    assert(s_focus == SET_RECORD_VOLUME && view.page_number == 1 && view.focus == 6);
+    assert(!strcmp(setting_row(SET_RECORD_VOLUME)->value, "45%"));
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    assert(s_editing && s_record_volume == 40 && s_data.record_volume == 45);
+    press(BSP_BTN_UP, false, at);
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_OK, true, at);
+    assert(s_page == PAGE_SETTINGS);
+
+    enter_settings_group(SETTINGS_DEVICE, at);
+    s_focus = SET_RECORD_VOLUME;
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_DOWN, true, at);
+    assert(s_record_volume == 5);
+    press(BSP_BTN_UP, true, at);
+    press(BSP_BTN_UP, true, at);
+    assert(s_record_volume == 100);
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_OK, true, at);
+    select_editor_exit(EDIT_EXIT_DISCARD, at);
+    assert(s_data.record_volume == 45);
+
+    enter_settings_group(SETTINGS_DEVICE, at);
+    s_focus = SET_RECORD_VOLUME;
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    press(BSP_BTN_OK, false, at);
+    save_settings_from_page(at);
+    assert(flash.record_volume == 40 && flash.settings.volume == 70);
+    return_home(at);
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    assert(s_data.count == 1 && confirmation_volume == 40 && rejection_volume == 40);
+    uint32_t due = s_alarm.due;
+
+    enter_settings_group(SETTINGS_DEVICE, at);
+    s_focus = SET_RECORD_SOUND;
+    press(BSP_BTN_OK, false, at);
+    render();
+    assert(!setting_row(SET_RECORD_VOLUME) && view.row_count == 9);
+    save_settings_from_page(at);
+    assert(flash.record_silent && flash.record_volume == 40 && s_alarm.due == due);
+    enter_settings_group(SETTINGS_DEVICE, at);
+    s_focus = SET_RECORD_SOUND;
+    press(BSP_BTN_OK, false, at);
+    render();
+    assert(!strcmp(setting_row(SET_RECORD_VOLUME)->value, "40%"));
+}
+
 int main(void)
 {
     const int64_t second = 1000000;
@@ -2170,7 +2322,12 @@ int main(void)
     assert(view.storage_ready && !view.latest_ml && strstr(view.notice, "已记录"));
     assert(view.today_count == 1 && view.record_wait == 59);
 
+    assert(view.review_key && !strcmp(view.review_key, "OK键"));
     press(BSP_BTN_OK, false, start + second);
+    assert(s_page == PAGE_RECORD && s_record.id == record->id && !rejections);
+    press(BSP_BTN_OK, true, start + second);
+    assert(s_page == PAGE_HOME);
+    press(BSP_BTN_DOWN, false, start + second);
     assert(s_data.count == 1 && flash.count == 1 && confirmations == 1 && rejections == 1);
     assert(s_alarm.due == initial + 5 * 60 && strcmp(s_notice, "本次未记") == 0);
     render();
@@ -2346,7 +2503,10 @@ int main(void)
     assert(s_data.count == 3 && confirmations == 2);
     press(BSP_BTN_OK, false, fake_now);
     render();
-    assert(s_data.count == 3 && confirmations == 2 && rejections == 1 && view.record_wait == 60);
+    assert(s_page == PAGE_RECORD && s_data.count == 3 && confirmations == 2 && rejections == 1);
+    press(BSP_BTN_OK, true, fake_now);
+    render();
+    assert(s_page == PAGE_HOME && view.record_wait == 60);
     enter_settings_group(SETTINGS_DEVICE, fake_now);
     s_focus = SET_RECORD_GUARD;
     press(BSP_BTN_OK, false, fake_now);
@@ -2610,7 +2770,7 @@ int main(void)
     press(BSP_BTN_UP, false, clear_at);
     assert(s_focus == SET_CLEAR_RECORDS);
     render();
-    assert(view.page_number == 2 && view.page_count == 2 && view.focus == 7);
+    assert(view.page_number == 2 && view.page_count == 2 && view.focus == 8);
     press(BSP_BTN_OK, false, clear_at);
     render();
     assert(s_page == PAGE_CLEAR_RECORDS && view.focus == CLEAR_CANCEL && view.row_count == CLEAR_ITEMS);
@@ -2751,5 +2911,7 @@ int main(void)
     white_noise_flow();
     age_and_recent_settings();
     trend_filter_navigation();
+    review_during_duplicate_protection();
+    record_sound_settings();
     puts("Feeding app flow tests passed");
 }

@@ -15,6 +15,7 @@ _Static_assert(offsetof(feeding_data_t, records) == 256, "NVS record offset");
 _Static_assert(offsetof(feeding_data_t, display) == 20736, "NVS v10 snapshot layout");
 _Static_assert(offsetof(feeding_data_t, retained) == 20744, "NVS v11 snapshot layout");
 _Static_assert(offsetof(feeding_data_t, prefs.recent_min) == 20768, "NVS v12 snapshot layout");
+_Static_assert(offsetof(feeding_data_t, record_volume) == 20774, "NVS v13 trailing padding");
 _Static_assert(sizeof(feeding_data_t) == 20776, "NVS snapshot layout");
 
 // Limit CDC's first-days reminder example to the first three days.
@@ -43,6 +44,7 @@ void feeding_defaults(feeding_data_t *data)
     memset(data, 0, sizeof(*data));
     data->version = FEEDING_VERSION;
     data->record_keys = FEED_KEY_DEFAULTS;
+    data->record_volume = FEED_RECORD_VOLUME_DEFAULT;
     data->prefs = (feeding_preferences_t){
         .ml = {0, FEED_PREFILL_AGE, FEED_PREFILL_AGE},
         .milk_type = FEED_TYPE_NURSING, .mixed_type = FEED_TYPE_EXPRESSED,
@@ -156,6 +158,7 @@ bool feeding_validate(const feeding_data_t *data)
     if (data->version != FEEDING_VERSION || !movement_stamp_valid(data->clock_seed) ||
         !data->next_id || data->count > FEEDING_CAPACITY || data->head >= FEEDING_CAPACITY ||
         data->next_settled >= FEEDING_SETTLED_SLOTS || data->record_silent > 1 ||
+        !data->record_volume || data->record_volume > 100 || data->record_volume % FEED_RECORD_VOLUME_STEP ||
         data->record_guard_disabled > 1 || data->birth_guide_done > 1 ||
         data->record_keys >= FEED_KEY_LIMIT ||
         data->display.brightness < FEED_BRIGHTNESS_MIN || data->display.brightness > 100 ||

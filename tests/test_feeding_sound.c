@@ -166,13 +166,13 @@ int main(void)
     play_until_idle();
     assert(!opens && !writes && !feeding_sound_failed());
 
-    feeding_sound_saved();
+    feeding_sound_saved(15);
     play_until_idle();
-    assert(writes == 7 && opens == 1 && sleeps == 1 && current_volume == RECORD_VOLUME);
+    assert(writes == 7 && opens == 1 && sleeps == 1 && current_volume == 15);
     reset_playback();
-    feeding_sound_blocked();
+    feeding_sound_blocked(70);
     play_until_idle();
-    assert(writes == 7 && opens == 1 && sleeps == 1 && current_volume == RECORD_VOLUME);
+    assert(writes == 7 && opens == 1 && sleeps == 1 && current_volume == 70);
     reset_playback();
     assert(!feeding_sound_noise(26, 15) && !feeding_sound_noise(15, 0));
     noise_blocks = 60 * SAMPLE_RATE / FRAMES;

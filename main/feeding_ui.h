@@ -43,6 +43,7 @@ typedef struct {
     bool has_latest, future_only, storage_ready;
     feeding_type_t record_types[FEED_KEY_COUNT];
     unsigned today_count, latest_ml, record_wait;
+    const char *review_key;
     feeding_type_t latest_type;
     feeding_elapsed_t elapsed;
     bool show_amount, amount_prefilled;

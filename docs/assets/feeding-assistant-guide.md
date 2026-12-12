@@ -34,7 +34,7 @@ interface rendered these examples with sample records.
 | Status line | Home shows the date above the current time on the left and battery above age on the right. Age shows hours and minutes on the first day, days and hours for 1–30 completed days, then calendar months and remaining days. Today’s count follows the elapsed time since the last feed. |
 | Reminder card | The upper-right corner gives the scheduled time, including the date when needed. The countdown emphasizes hours and minutes, with smaller seconds. When a reminder is based on the last feed, the bar fills as the interval elapses. |
 | Last feed | Log mode shows the elapsed time in large digits with explicit units. Both layouts show the time and method of the last feed and today’s count. |
-| Record buttons | The yellow area shows the type each short press logs. It shows the save result and remaining wait during duplicate protection. OK stops the chime or acknowledges a silent reminder or audio failure. |
+| Record buttons | The yellow area shows the type each short press logs. During duplicate protection it shows the save result, review button and remaining wait. OK stops the chime or acknowledges a silent reminder or audio failure. |
 
 ![Direct nursing, a prefilled volume and a feed across midnight in log mode](feeding-assistant/home-details.png)
 
@@ -97,10 +97,11 @@ flowchart TD
 - With All highlighted, tap Up and press OK to open Trend Options. Change the metric, restore All or open Statistics. The per-feed mean includes confirmed volumes only. The seven-day daily mean uses finished dates with confirmed volumes. Today's statistics for one bottle type show a typical range from the latest 20 matching feeds within seven days when at least five have confirmed type and volume.
 - Today compares with yesterday through the same time. The rolling seven days ending today compare with the preceding seven through the same cutoff. The difference on the right uses the primary metric on the left. Past periods compare full days or weeks. Missing comparisons, gaps in full dates or an invalid clock suppress the difference. Future entries remain editable in the log but do not contribute to the current chart or estimate.
 - Estimates describe recorded habits. The device adds the middle half of the previous seven days' remaining counts or volumes after this time of day to the observed total. It needs at least five eligible dates. The seven-day projection adds today's remainder once. Only ongoing periods have estimates. Missing days, too few samples or records needing review can prevent an estimate. Nursing and combined feeds only support count estimates. Estimates do not set intake targets, create entries or change reminders.
-- Duplicate protection starts enabled. After a save, Home shows how many
-  seconds remain in the one-minute protection window. Tapping a record button during
-  that window shows that the attempt was blocked and plays two short descending notes.
-  The record sound setting controls both the success and rejection sounds.
+- Duplicate protection starts enabled. For one minute after saving, Home names the button you just used. Tap that same button to review the feed. Confirm and Save is selected. Press OK to confirm the filled type and volume and return Home, or edit the type, volume or time first. Hold OK to leave. Only pending changes trigger a save prompt.
+- Opening the entry or confirming unchanged values keeps the original count and deadline. Other buttons remain blocked even if assigned the same type. Two descending notes play if record sounds are enabled. The shortcut lasts only for the current boot. Use the log after a restart or for entries added on the web. With protection off, tapping again logs another feed.
+
+![Home shortcut, review and confirmation on Home](feeding-assistant/quick-review.png)
+
 - Undo Latest Feed removes the most recently saved or imported entry. Check
   its time before confirming. In Settings → Device and Data, Clear Records shows the total
   before confirmation. Clearing the log cancels scheduled reminders and keeps
@@ -140,6 +141,16 @@ the full date and time. Once entered, the baby's age appears on Home.
 - In Volume Prefill, Recent takes up to 20 of the latest entries of the same type in the past seven days. Both type and volume must be confirmed. At least five eligible entries are needed for the median. Pending prefills do not contribute. Age-Based starts at the low end of the range for review. Edit the next row within that range. The setting only applies to that stage. Missing ranges leave volume blank. Special feeding disables age-based guidance.
 - Average count covers logged days in the previous seven calendar days, excluding today. Average confirmed volume includes only days with a confirmed volume. Missing or pending entries can leave totals incomplete. Daily ranges come from the [national assessment guide](https://wjw.fujian.gov.cn/xxgk/fgwj/gjwj/202502/t20250211_6713572.htm) and the CDC sources below. Unavailable ranges are marked as unavailable.
 - In Settings → Feeding Reminders, select Recent Pattern. The median interval uses consecutive feeds across all types in the last seven days, with at least five distinct times. Press OK on Recent Median and save. Values outside the supported interval cannot be selected. The interval stays fixed until you explicitly select and save another value. Changing intervals keeps a pending reminder. Turning reminders off cancels it.
+
+## Record sounds
+
+In Settings → Device and Data, turn on Record Sounds and select the volume row below it.
+Press OK, then use Up or Down to adjust the volume from 5% to 100% in 5% steps.
+The default is 45%. Press OK again, then hold OK and choose Save and Exit.
+
+This setting controls the tones for saved and blocked feeds. Disabling Record Sounds
+hides the volume row and keeps the last saved level. Feeding reminders and white
+noise have separate volume controls.
 
 ## Display and power saving
 
@@ -323,7 +334,8 @@ flashing the corresponding build.
 | Save only a temperature in Formula Preparation, restart, and reopen the page | Settings shows the saved temperature. The reference prompts for a check, and the feeding log remains available. |
 | Log a feed, save a time correction, then select Confirm Type and Volume and save | The time correction keeps the volume unconfirmed. Saving the explicit confirmation updates the confirmed total. |
 | In Home Buttons, set OK to Bottled Breast Milk and save. On Home, press Up, OK, and Down at least one minute apart | The entries are direct nursing, bottled breast milk and powdered formula. Hold Down to open Today and review the three entries. |
-| With duplicate protection and record sounds enabled, tap a record button within a minute of saving | The count stays the same and the device plays two short descending notes. Home shows the remaining wait before the record buttons return. |
+| Enable duplicate protection and record sounds. Tap the same button within a minute of saving and press OK | The saved entry opens. Confirming unchanged values returns Home without changing the count, timestamp, reminder or protection deadline. |
+| Tap another button with the same type during protection, then the original button after expiry | The first tap is blocked with two short notes. The later tap adds a feed. |
 | Enable a reminder, let the screen turn off, and wait through several repeats | The four-note chime continues. The first press of OK stops it and leaves the count as it was. Release and press OK again to add a single feed. |
 | Turn off Feeding Reminders, save, and log another feed from Home | Home shows elapsed time, the last feeding time, and the volume status. OK logs a feed. Turn reminders back on and save to restore the countdown. |
 | Hold Up and Down on Home, then press OK on Today | Up opens the seven-day chart. Down opens today's hourly chart. OK opens today's log. Today follows the date at midnight. |

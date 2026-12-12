@@ -15,7 +15,7 @@ updates the baby's age and feeding references. Under Settings → Baby and Recor
    time for age and feeding references, or choose to fill it in later.
 2. Reminders and duplicate protection start enabled. On the lit home screen,
    Up logs nursing, OK follows the default entry type (initially powdered formula), and Down logs powdered formula.
-   Under Settings → Baby and Records, customize [feeding mode, Home buttons and volume prefills](docs/assets/feeding-assistant-guide.md#saving-settings). Open the log from Today's Trend to fill in the actual volume.
+   Under Settings → Baby and Records, customize [feeding mode, Home buttons and volume prefills](docs/assets/feeding-assistant-guide.md#saving-settings). Within a minute of saving, tap the same button on Home to review the entry, adjust the volume and press OK to confirm. You can also open the log from Today's Trend.
 3. At the deadline, a four-note chime repeats. Press OK once to stop it,
    release the button, and press again to log a feed. [See the reminder screens](docs/assets/feeding-assistant-guide.md#reminders)
 4. On Home, hold Up for Seven Days. Press Up or Down to choose a day, or hold

@@ -156,7 +156,12 @@ esp_err_t feeding_store_open(feeding_data_t *data)
         data->next_id = initial_record_id();
         return ESP_OK;
     }
-    bool upgrading = error == ESP_OK && data->version < FEEDING_VERSION;
+    bool needs_interval = error == ESP_OK && data->version < FEEDING_VERSION_WITH_RECENT;
+    if (error == ESP_OK && size == sizeof(*data) && data->version == FEEDING_VERSION_WITH_RECENT) {
+        // v13 has the same size but the volume byte used to be padding.
+        data->record_volume = FEED_RECORD_VOLUME_DEFAULT;
+        data->version = FEEDING_VERSION;
+    }
     // Older blobs leave the suffix initialized by feeding_defaults intact.
     if (error == ESP_OK && size == offsetof(feeding_data_t, prefs.recent_min) &&
         data->version == FEEDING_VERSION_WITH_PREFILLS && data->birth.interval_mode < FEED_INTERVAL_RECENT) {
@@ -187,7 +192,7 @@ esp_err_t feeding_store_open(feeding_data_t *data)
         size = sizeof(*data);
     }
     if (error == ESP_OK && size == sizeof(*data) && feeding_validate(data)) {
-        if (upgrading) {
+        if (needs_interval) {
             migrate_active_interval(data);
         }
         return ESP_OK;

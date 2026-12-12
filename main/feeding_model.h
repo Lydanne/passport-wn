@@ -3,7 +3,8 @@
 #include "movement_log.h"
 
 enum {
-    FEEDING_VERSION = 13,
+    FEEDING_VERSION = 14,
+    FEEDING_VERSION_WITH_RECENT = 13,
     FEEDING_VERSION_WITH_PREFILLS = 12,
     FEEDING_VERSION_WITH_DISPLAY = 11,
     FEEDING_VERSION_WITH_RECORD_KEYS = 10,
@@ -21,6 +22,8 @@ enum {
     FEEDING_MAX_AGE = 36,
     FEEDING_MAX_ML = 999,
     FEEDING_RECORD_COOLDOWN = 60,
+    FEED_RECORD_VOLUME_DEFAULT = 45,
+    FEED_RECORD_VOLUME_STEP = 5,
     FEEDING_MIN_INTERVAL = 5,
     FEEDING_MAX_INTERVAL = 1440,
 };
@@ -190,6 +193,7 @@ typedef struct {
     feeding_display_settings_t display; // Appended so legacy record offsets remain unchanged.
     feeding_schedule_t retained;
     feeding_preferences_t prefs;
+    uint8_t record_volume;
 } feeding_data_t;
 
 typedef struct {

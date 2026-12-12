@@ -18,7 +18,6 @@ enum {
     REMINDER_FADE_IN = SAMPLE_RATE * 20 / 1000,
     REMINDER_FADE_OUT = SAMPLE_RATE * 70 / 1000,
     REMINDER_RETRY_MS = 1000,
-    RECORD_VOLUME = 45,
     EDGE_FRAMES = 96,
 };
 
@@ -313,14 +312,14 @@ bool feeding_noise_failed(void)
     return failed && failed == atomic_load(&s_token);
 }
 
-void feeding_sound_saved(void)
+void feeding_sound_saved(uint8_t volume)
 {
-    queue_sound(SOUND_SAVED, RECORD_VOLUME);
+    queue_sound(SOUND_SAVED, volume);
 }
 
-void feeding_sound_blocked(void)
+void feeding_sound_blocked(uint8_t volume)
 {
-    queue_sound(SOUND_BLOCKED, RECORD_VOLUME);
+    queue_sound(SOUND_BLOCKED, volume);
 }
 
 void feeding_sound_start(uint8_t volume)

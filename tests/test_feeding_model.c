@@ -271,7 +271,14 @@ static void educational_guide(void)
     feeding_defaults(&data);
     feeding_settings_t *settings = &data.settings;
     settings->pattern = FEED_PATTERN_UNKNOWN;
-    assert(!data.record_silent);
+    assert(!data.record_silent && data.record_volume == 45);
+    data.record_volume = 0;
+    assert(!feeding_validate(&data));
+    data.record_volume = 46;
+    assert(!feeding_validate(&data));
+    data.record_volume = 105;
+    assert(!feeding_validate(&data));
+    data.record_volume = 100;
     data.record_silent = 1;
     assert(feeding_validate(&data));
     data.record_silent = 2;
