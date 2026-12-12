@@ -12,6 +12,13 @@
 
 ## Unreleased
 
+## v0.7.0-passport-wn - 2026-12-12
+
+- All three Home buttons can log feeds. Up defaults to direct nursing and Center and Down to powdered formula. Assign each under Settings → Baby and Records. Direct nursing leaves the volume blank.
+- White Noise in the main menu runs for 15, 30, 45 or 60 minutes with the screen off. Adjust volume during playback. Leaving the page, timer expiry or a feeding reminder stops playback.
+- Auto Sync saves the phone's local time without a second confirmation. Settings only prompt on exit when changes remain unsaved.
+- Corrected the default-value flag on shortcut entries and prevented a button release at timer expiry from restarting white noise.
+
 ## v0.6.0-passport-wn - 2026-12-11
 
 - Data Management in the main menu opens a temporary phone hotspot. The web page can add, filter, edit and delete feeding records, provides a JSON API, and lets you inspect a `.wnbak` before merging it.
