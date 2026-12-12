@@ -22,18 +22,25 @@ the device hotspot for clock sync or file transfer.
 
 ## Screen legend
 
-![Home during a countdown, with reminders off, and a reminder due the next day in dark mode](feeding-assistant/home-screens.png)
+![Home during a countdown, with reminders off, and a feed across midnight in dark mode](feeding-assistant/home-screens.png)
 
-From left to right, the screens show a countdown, reminders off, and a
-reminder due the next day in dark mode. The app's LVGL
+From left to right, the screens show reminder mode, log mode, and a reminder
+across midnight in dark mode. The daily count resets at midnight, while the
+last feed retains its time and a Yesterday label. The app's LVGL
 interface rendered these examples with sample records.
 
 | Screen area | How to read it |
 | --- | --- |
 | Status line | Home shows the date above the current time on the left and battery above age on the right. Age shows hours and minutes on the first day, days and hours for 1–30 completed days, then calendar months and remaining days. Today’s count follows the elapsed time since the last feed. |
 | Reminder card | The upper-right corner gives the scheduled time, including the date when needed. The countdown emphasizes hours and minutes, with smaller seconds. When a reminder is based on the last feed, the bar fills as the interval elapses. |
-| Last feed | With reminders off, Home emphasizes the time since the last feed. The recorded time, volume, and confirmation status appear below it. |
-| Record buttons | The yellow area shows the type each short press logs. It shows the remaining wait during duplicate protection and the acknowledge action during an active reminder. |
+| Last feed | Log mode shows the elapsed time in large digits with explicit units. Both layouts show the time and method of the last feed and today’s count. |
+| Record buttons | The yellow area shows the type each short press logs. It shows the save result and remaining wait during duplicate protection. OK stops the chime or acknowledges a silent reminder or audio failure. |
+
+![Direct nursing, a prefilled volume and a feed across midnight in log mode](feeding-assistant/home-details.png)
+
+Direct nursing hides the volume row when no amount was entered. Prefilled
+amounts are labeled as pending confirmation. Review and confirm them in the
+entry editor. Other feeding methods show a missing volume as unfilled.
 
 ![Settings groups, Device and Data, Auto Sync, and the settings exit prompt](feeding-assistant/feeding-settings.png)
 
@@ -151,7 +158,12 @@ zero is silent. The timer runs while the screen is off. At the deadline, a
 four-note chime repeats with a short pause until you press OK. Follow the
 baby's hunger and fullness cues alongside reminders.
 
-Press OK once to stop the sound. Release it and press again to log a feed.
+Press OK once to stop the sound. The count stays unchanged. Home shows
+the acknowledgment and time since the reminder. Release OK, then press any
+record button on Home to log its assigned type. Saving the feed schedules
+the next applicable reminder. After reboot, an elapsed deadline alone does
+not imply acknowledgment. If all records are in the future, Home prompts
+you to check the clock.
 On a subpage, this returns you to the previous screen with its draft intact.
 Press Up or Down at the prompt to return to that screen directly. While the
 screen is off and there is no reminder to acknowledge, the first button press

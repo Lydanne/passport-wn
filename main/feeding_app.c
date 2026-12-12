@@ -89,6 +89,8 @@ static uint8_t s_preparation_water_c, s_preparation_basis;
 static feeding_record_t s_record, s_new_record, s_alarm_record;
 static feeding_alarm_t s_alarm;
 static feeding_alarm_prompt_t s_alarm_prompt;
+// A settled event prevents replay after reboot. Only an OK press confirms it.
+static bool s_alarm_confirmed;
 enum { NOISE_PLAY, NOISE_VOLUME, NOISE_TIMER, NOISE_ITEMS };
 static const unsigned noise_minutes[] = {15, 30, 45, 60};
 static const uint8_t noise_volumes[] = {15, 20, 25};
@@ -224,12 +226,18 @@ static bool clock_at(int64_t at, uint32_t *stamp)
     return s_clock_ready && movement_clock_at(s_clock, at, stamp);
 }
 
-static void acknowledge(void)
+static void stop_alarm(void)
 {
     s_attention = false;
     if (!s_noise_until) {
         feeding_sound_stop();
     }
+}
+
+static void acknowledge(void)
+{
+    s_alarm_confirmed = true;
+    stop_alarm();
 }
 
 static void rebase_alarm(int64_t at)
@@ -240,7 +248,8 @@ static void rebase_alarm(int64_t at)
     s_alarm_interval = feeding_reminder_minutes(&s_data.settings, s_data.birth, valid, stamp);
     feeding_alarm_rebase(&s_alarm, &s_data, valid, stamp);
     if (previous_due != s_alarm.due) {
-        acknowledge();
+        stop_alarm();
+        s_alarm_confirmed = false;
     }
     s_alarm_retry_at = 0;
 }
@@ -287,6 +296,7 @@ static bool poll_alarm(int64_t at)
         go(PAGE_HOME, 0);
     }
     s_attention = true;
+    s_alarm_confirmed = false;
     s_alarm_prompt = FEED_ALARM_PROMPT_NONE;
     feeding_sound_start(s_data.settings.volume);
     return true;
@@ -944,9 +954,9 @@ static void save_new_record(int64_t at)
         go(PAGE_HOME, 0);
     }
     if (record->type == FEED_TYPE_UNKNOWN) {
-        notify("已记一笔", at);
+        notify("已记录", at);
     } else {
-        snprintf(s_record_notice, sizeof(s_record_notice), "已记一笔 · %s", feeding_ui_type(record->type));
+        snprintf(s_record_notice, sizeof(s_record_notice), "已记录 · %s", feeding_ui_type(record->type));
         notify(s_record_notice, at);
     }
     if (!s_data.record_silent) {
@@ -2032,11 +2042,9 @@ static bool handle_input_event(input_state_t *keys, movement_idle_t *idle, input
         idle->home_button = 0;
         idle->home_deadline_us = 0;
         acknowledge();
-        if (s_page == PAGE_HOME) {
-            notify("已确认提醒", now);
-        } else {
+        s_notice = NULL;
+        if (s_page != PAGE_HOME) {
             s_alarm_prompt = FEED_ALARM_PROMPT_RECORD;
-            s_notice = NULL;
         }
         return true;
     }
@@ -2533,6 +2541,42 @@ static unsigned update_screen(movement_idle_t *idle, int64_t now)
     return idle->screen == MOVEMENT_SCREEN_DIM ? policy.dim_brightness : policy.brightness;
 }
 
+static feeding_elapsed_t home_elapsed(uint32_t seconds)
+{
+    unsigned minutes = seconds / 60;
+    if (!minutes) {
+        return (feeding_elapsed_t){.unit = "刚刚"};
+    }
+    if (seconds < MOVEMENT_HOUR) {
+        return (feeding_elapsed_t){minutes, 0, "分钟前"};
+    }
+    if (seconds < MOVEMENT_DAY) {
+        return (feeding_elapsed_t){seconds / MOVEMENT_HOUR, minutes % 60, minutes % 60 ? "小时" : "小时前"};
+    }
+    return (feeding_elapsed_t){seconds / MOVEMENT_DAY, 0, "天前"};
+}
+
+static void view_last_feed(feeding_view_t *view, const feeding_record_t *latest)
+{
+    if (!latest) {
+        return;
+    }
+    view->has_latest = true;
+    view->latest = latest->stamp;
+    view->latest_type = latest->type;
+    view->latest_ml = latest->ml;
+    view->show_amount = latest->type != FEED_TYPE_NURSING || latest->ml;
+    if (latest->ml) {
+        view->amount_prefilled = (latest->flags & FEED_RECORD_DEFAULTS) &&
+                                 !(latest->flags & FEED_RECORD_AMOUNT_CONFIRMED);
+        view->latest_amount_source = view->amount_prefilled ? "预填" :
+                                     record_source(latest->flags, FEED_RECORD_AMOUNT_CONFIRMED);
+    }
+    if (view->clock_ready && latest->stamp <= view->now) {
+        view->elapsed = home_elapsed(view->now - latest->stamp);
+    }
+}
+
 static void render(void)
 {
     static const char *const menu[] = {"撤销最近一笔", "喂养参考", "白噪音", "数据管理", "设置"};
@@ -2546,6 +2590,8 @@ static void render(void)
         .editing = s_editing,
         .notice = s_notice,
         .attention = s_attention,
+        .alarm_muted = !s_data.settings.volume,
+        .alarm_confirmed = s_alarm_confirmed,
         .alarm_prompt = s_alarm_prompt,
         .sound_failed = feeding_sound_failed(),
         .footer = s_editing ? "上下键 调整   OK键 完成" : "OK键 选择   长按 返回",
@@ -2556,20 +2602,16 @@ static void render(void)
         const feeding_record_t *latest = s_clock_ready ? feeding_latest_through(&s_data, s_now)
                                                         : feeding_latest(&s_data);
         view.kind = FEED_UI_HOME;
-        view.has_latest = latest != NULL;
         view.storage_ready = s_storage;
         for (unsigned i = 0; i < FEED_KEY_COUNT; ++i) {
             feeding_type_t type = feeding_key_type(s_data.record_keys, i);
             view.record_types[i] = type == FEED_TYPE_UNKNOWN ? feeding_record_type(&s_data.settings) : type;
         }
-        view.latest = latest ? latest->stamp : 0;
-        view.latest_ml = latest ? latest->ml : 0;
-        if (view.latest_ml) {
-            view.latest_amount_source = record_source(latest->flags, FEED_RECORD_AMOUNT_CONFIRMED);
-        }
         view.due = s_alarm.due;
         view.clock_ready = s_clock_ready;
         view.now = s_now;
+        view.future_only = s_clock_ready && !latest && s_data.count;
+        view_last_feed(&view, latest);
         view.alarm = feeding_alarm_check(&s_alarm, s_now);
         view.reminders_off = !s_data.settings.enabled;
         if (s_clock_ready && s_storage) {

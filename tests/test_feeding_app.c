@@ -406,6 +406,41 @@ static void settings_exit_and_phone_clock(void)
     }
 }
 
+static void home_feed_summary(void)
+{
+    const uint32_t midnight = 50 * MOVEMENT_DAY;
+    feeding_record_t record = {.stamp = midnight - 22 * 60, .type = FEED_TYPE_NURSING};
+    feeding_view_t summary = {.clock_ready = true, .now = midnight + MOVEMENT_HOUR};
+    view_last_feed(&summary, &record);
+    assert(summary.latest_type == FEED_TYPE_NURSING && !summary.show_amount && !summary.latest_amount_source);
+    assert(summary.elapsed.major == 1 && summary.elapsed.minor == 22 && !strcmp(summary.elapsed.unit, "小时"));
+
+    record.ml = 90;
+    summary = (feeding_view_t){0};
+    view_last_feed(&summary, &record);
+    assert(summary.show_amount && !summary.elapsed.unit && !strcmp(summary.latest_amount_source, "待确认"));
+    record.type = FEED_TYPE_POWDER;
+    record.flags = FEED_RECORD_DEFAULTS | FEED_RECORD_TYPE_CONFIRMED;
+    summary = (feeding_view_t){.clock_ready = true, .now = record.stamp};
+    view_last_feed(&summary, &record);
+    assert(summary.show_amount && summary.amount_prefilled && !strcmp(summary.latest_amount_source, "预填"));
+    assert(summary.latest_ml == 90 && !strcmp(summary.elapsed.unit, "刚刚"));
+    record.flags |= FEED_RECORD_AMOUNT_CONFIRMED;
+    summary = (feeding_view_t){0};
+    view_last_feed(&summary, &record);
+    assert(!summary.amount_prefilled && !strcmp(summary.latest_amount_source, "已确认"));
+
+    record = (feeding_record_t){.type = FEED_TYPE_MIXED};
+    summary = (feeding_view_t){0};
+    view_last_feed(&summary, &record);
+    assert(summary.show_amount && !summary.latest_ml && !summary.latest_amount_source);
+    assert(!strcmp(home_elapsed(59).unit, "刚刚"));
+    assert(home_elapsed(60).major == 1 && !strcmp(home_elapsed(60).unit, "分钟前"));
+    assert(!strcmp(home_elapsed(MOVEMENT_HOUR).unit, "小时前"));
+    assert(home_elapsed(MOVEMENT_DAY - 1).major == 23 && home_elapsed(MOVEMENT_DAY - 1).minor == 59);
+    assert(home_elapsed(MOVEMENT_DAY).major == 1 && !strcmp(home_elapsed(MOVEMENT_DAY).unit, "天前"));
+}
+
 static void reminder_settings_home(void)
 {
     int64_t at = fake_now + 1000000;
@@ -420,6 +455,8 @@ static void reminder_settings_home(void)
     go(PAGE_HOME, 0);
     render();
     assert(!view.reminders_off && view.alarm == FEED_ALARM_WAITING);
+    assert(view.alarm_muted && view.latest_type == FEED_TYPE_POWDER && view.show_amount && !view.amount_prefilled);
+    assert(view.elapsed.major == 2 && !strcmp(view.elapsed.unit, "分钟前"));
 
     go(PAGE_SETTINGS, SETTINGS_REMINDER);
     render();
@@ -439,7 +476,7 @@ static void reminder_settings_home(void)
     press(BSP_BTN_OK, false, at);
     render();
     assert(view.reminders_off && view.alarm == FEED_ALARM_NONE && view.today_count == 1);
-    assert(view.notice && strstr(view.notice, "已记一笔"));
+    assert(view.notice && strstr(view.notice, "已记录"));
     assert(flash.count == 2 && !flash.settings.enabled);
     enter_settings_group(SETTINGS_REMINDER, at);
     press(BSP_BTN_OK, false, at);
@@ -1646,18 +1683,34 @@ static void alarm_key_flow_at_home(void)
     assert(idle.screen == MOVEMENT_SCREEN_OFF);
     unsigned tones = tone_count, stops = stop_requests, records = confirmations;
     assert(poll_alarm(due) && s_attention && tone_count == tones + 1);
+    render();
+    assert(view.attention && !view.alarm_confirmed && !view.has_latest && !view.alarm_muted);
     assert(send_key(&keys, &idle, MOVEMENT_KEY_PRESS, due));
     assert(!s_attention && idle.screen == MOVEMENT_SCREEN_BRIGHT && stop_requests == stops + 1);
+    render();
+    assert(view.alarm_confirmed && !view.attention && view.alarm == FEED_ALARM_DUE);
+    assert(!view.has_latest && !view.today_count);
     assert(!flash.count && confirmations == records);
     assert(!send_key(&keys, &idle, MOVEMENT_KEY_LONG, due + 500000));
     assert(!send_key(&keys, &idle, MOVEMENT_KEY_RELEASE, due + 2 * second));
     assert(!flash.count && confirmations == records);
 
+    poll_alarm(due + 2 * second + 100000);
     assert(!send_key(&keys, &idle, MOVEMENT_KEY_PRESS, due + 2 * second + 100000));
     assert(send_key(&keys, &idle, MOVEMENT_KEY_RELEASE, due + 2 * second + 200000));
     assert(flash.count == 1 && confirmations == records + 1 && s_page == PAGE_HOME);
     assert(feeding_latest(&flash)->stamp == stamp + 302 && flash.settings.enabled);
     assert(s_alarm.armed && s_alarm.due == stamp + 302 + 180 * 60);
+    render();
+    assert(!view.alarm_confirmed && view.today_count == 1 && view.record_wait);
+    // An already settled deadline restored from storage proves no user action.
+    assert(feeding_settle(&s_data, s_alarm.due));
+    assert(apply_clock((movement_clock_sample_t){s_alarm.due + 60, due + 3 * second}, due + 3 * second));
+    render();
+    assert(view.alarm == FEED_ALARM_DUE && !view.attention && !view.alarm_confirmed);
+    assert(apply_clock((movement_clock_sample_t){stamp, due + 4 * second}, due + 4 * second));
+    render();
+    assert(view.future_only && !view.has_latest && !view.elapsed.unit);
 }
 
 static void alarm_key_flow_while_editing(bool retry)
@@ -1756,7 +1809,7 @@ int main(void)
     poll_alarm(start + second);
     render();
     assert(view.kind == FEED_UI_HOME && view.latest == initial && view.alarm == FEED_ALARM_WAITING);
-    assert(view.storage_ready && !view.latest_ml && strstr(view.notice, "已记一笔"));
+    assert(view.storage_ready && !view.latest_ml && strstr(view.notice, "已记录"));
     assert(view.today_count == 1 && view.record_wait == 59);
 
     press(BSP_BTN_OK, false, start + second);
@@ -2311,6 +2364,7 @@ int main(void)
     alarm_key_flow_while_editing(true);
     data_management_session();
     web_record_add_and_edit();
+    home_feed_summary();
     reminder_settings_home();
     option_navigation();
     display_settings();

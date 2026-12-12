@@ -28,15 +28,24 @@ typedef struct {
 } feeding_ui_row_t;
 
 typedef struct {
+    unsigned major, minor;
+    const char *unit;
+} feeding_elapsed_t;
+
+typedef struct {
     feeding_ui_kind_t kind;
     const char *title, *subtitle, *subtitle_detail, *footer, *notice, *interval_hint;
     bool attention, sound_failed, reminders_off, clock_ready, dark;
+    bool alarm_confirmed, alarm_muted;
     feeding_alarm_prompt_t alarm_prompt;
     int battery;
     uint32_t now, latest, due;
-    bool has_latest, storage_ready;
+    bool has_latest, future_only, storage_ready;
     feeding_type_t record_types[FEED_KEY_COUNT];
     unsigned today_count, latest_ml, record_wait;
+    feeding_type_t latest_type;
+    feeding_elapsed_t elapsed;
+    bool show_amount, amount_prefilled;
     const char *latest_amount_source;
     feeding_age_t birth_age;
     feeding_alarm_state_t alarm;

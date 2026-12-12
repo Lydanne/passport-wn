@@ -3,10 +3,10 @@
 # Feeding Assistant
 
 An offline feeding log and reminder for FoloToy AI Passport. Each Home button can log a specific feeding type or follow your usual method. Home emphasizes the countdown when reminders are
-on and the time since the last feed when they are off. Saving the birth time
+on and the time since the last feed when they are off. Both layouts show the last feeding method and today’s count. Prefilled volumes are marked for confirmation. Saving the birth time
 updates the baby's age and feeding references.
 
-![Home screens for a countdown, reminders off, and a next-day reminder in dark mode](docs/assets/feeding-assistant/home-screens.png)
+![Home screens for a countdown, reminders off, and a feed across midnight in dark mode](docs/assets/feeding-assistant/home-screens.png)
 
 ## Quick start
 
