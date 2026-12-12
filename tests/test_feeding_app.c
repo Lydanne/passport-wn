@@ -2026,6 +2026,101 @@ static void age_and_recent_settings(void)
     assert(s_page == PAGE_HOME);
 }
 
+static void trend_filter_navigation(void)
+{
+    int64_t at = fake_now + 1000000;
+    uint32_t now;
+    assert(movement_date_encode((movement_date_t){2026, 12, 12, 17, 0, 0}, &now));
+    feeding_defaults(&s_data);
+    s_data.settings.enabled = 0;
+    s_storage = true;
+    s_data.birth_guide_done = 1;
+    feeding_record_t r = {.type = FEED_TYPE_POWDER, .ml = 90,
+                          .flags = FEED_RECORD_TYPE_CONFIRMED | FEED_RECORD_AMOUNT_CONFIRMED};
+    for (int i = 0; i < 7; ++i) {
+        r.stamp = now - i * MOVEMENT_HOUR;
+        assert(feeding_append(&s_data, r));
+    }
+    r.stamp = now - 7 * MOVEMENT_DAY;
+    assert(feeding_append(&s_data, r));
+    assert(feeding_append(&s_data, (feeding_record_t){.stamp = now, .type = FEED_TYPE_NURSING}));
+    assert(feeding_append(&s_data, (feeding_record_t){.stamp = now - MOVEMENT_DAY, .type = FEED_TYPE_NURSING}));
+    assert(apply_clock((movement_clock_sample_t){now, at}, at));
+    go(PAGE_HOME, 0);
+    press(BSP_BTN_UP, true, at);
+    render();
+    assert(!strcmp(view.filter, "全部") && view.trend->actual.count == 9);
+    press(BSP_BTN_DOWN, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    render();
+    assert(view.filter_focus && view.trend->actual.count == 2);
+    press(BSP_BTN_OK, true, at);
+    assert(!s_filter_focus && s_filter == FEED_TYPE_COUNT && s_page == PAGE_WEEK);
+    for (int i = 0; i < 4; ++i) {
+        press(BSP_BTN_DOWN, false, at);
+    }
+    press(BSP_BTN_OK, false, at);
+    assert(s_filter == FEED_TYPE_POWDER && !s_filter_focus);
+    press(BSP_BTN_DOWN, false, at);
+    press(BSP_BTN_UP, true, at);
+    assert(s_week_day == today_day() - 7 && !s_filter_focus && s_filter == FEED_TYPE_POWDER);
+    press(BSP_BTN_DOWN, true, at);
+    press(BSP_BTN_OK, false, at);
+    render();
+    assert(s_page == PAGE_HOURS && view.trend->actual.total == 630);
+    press(BSP_BTN_UP, false, at);
+    render();
+    assert(view.trend->actual.total == 7 && !s_trend_volume);
+    press(BSP_BTN_OK, false, at);
+    render();
+    assert(view.page_count == 2 && view.row_count == 6);
+    for (int i = 0; i < 6; ++i) {
+        press(BSP_BTN_DOWN, false, at);
+    }
+    render();
+    assert(view.page_number == 2 && view.row_count == 1);
+    press(BSP_BTN_DOWN, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    render();
+    assert(s_filter == FEED_TYPE_LIQUID && !view.row_count && view.filter_focus);
+    press(BSP_BTN_OK, true, at);
+    assert(s_filter == FEED_TYPE_POWDER && s_focus == 6);
+    press(BSP_BTN_OK, false, at);
+    assert(s_page == PAGE_RECORD && s_record.stamp == now - 6 * MOVEMENT_HOUR);
+    s_record.type = FEED_TYPE_LIQUID;
+    s_focus = RECORD_SAVE;
+    press(BSP_BTN_OK, false, at);
+    render();
+    assert(s_page == PAGE_HISTORY && s_focus == 5 && view.row_count == 6 && !view.page_count);
+    assert(view.notice && strstr(view.notice, "移出"));
+    press(BSP_BTN_UP, true, at);
+    assert(s_history_day == today_day() - 7);
+    press(BSP_BTN_DOWN, true, at);
+    assert(s_history_day == today_day());
+    press(BSP_BTN_OK, true, at);
+    press(BSP_BTN_OK, true, at);
+    assert(s_page == PAGE_WEEK && s_filter == FEED_TYPE_POWDER);
+    press(BSP_BTN_OK, true, at);
+    assert(s_page == PAGE_HOME && s_filter == FEED_TYPE_COUNT && s_trend_volume);
+    press(BSP_BTN_DOWN, true, at);
+    press(BSP_BTN_DOWN, false, at);
+    press(BSP_BTN_UP, false, at);
+    press(BSP_BTN_OK, false, at);
+    assert(s_page == PAGE_TREND_OPTIONS);
+    press(BSP_BTN_DOWN, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    press(BSP_BTN_OK, false, at);
+    render();
+    assert(s_page == PAGE_STATS && view.row_count == 7);
+    press(BSP_BTN_OK, true, at);
+    press(BSP_BTN_OK, true, at);
+    assert(s_page == PAGE_TODAY);
+    press(BSP_BTN_UP, true, at);
+    assert(s_page == PAGE_HOURS && s_hours_day == today_day() - 1);
+    press(BSP_BTN_OK, true, at);
+    assert(s_page == PAGE_HOME);
+}
+
 int main(void)
 {
     const int64_t second = 1000000;
@@ -2655,5 +2750,6 @@ int main(void)
     import_selection_at_capacity();
     white_noise_flow();
     age_and_recent_settings();
+    trend_filter_navigation();
     puts("Feeding app flow tests passed");
 }

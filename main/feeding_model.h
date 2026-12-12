@@ -154,6 +154,7 @@ enum {
 
 typedef struct {
     unsigned count[FEED_PREFILL_COUNT], ml[FEED_PREFILL_COUNT];
+    unsigned lower[FEED_PREFILL_COUNT], upper[FEED_PREFILL_COUNT];
     unsigned gaps, minutes;
     unsigned days, volume_days, average_count, average_ml;
 } feeding_recent_t;
@@ -205,6 +206,35 @@ typedef struct {
     unsigned total, peak, peak_hour, peak_slots;
     uint32_t first, last;
 } feeding_hours_t;
+
+// Four samples per hour on a day, one per date on a week. Each
+// histogram bin covers exactly the same time span as its samples above.
+enum { FEED_TREND_SAMPLES = 96, FEED_TREND_MIN_DAYS = 5 };
+typedef struct {
+    unsigned increments[FEED_TREND_SAMPLES];
+    unsigned total, count, ml, measured, pending_ml, missing, days;
+} feeding_series_t;
+
+typedef enum {
+    FEED_EST_HISTORY, FEED_EST_GAPS, FEED_EST_CHECK, FEED_EST_COUNTS_ONLY,
+    FEED_EST_SPARSE, FEED_EST_READY,
+} feeding_estimate_t;
+
+typedef struct {
+    feeding_series_t actual, previous;
+    unsigned bars[24], bins, samples, elapsed, duration;
+    unsigned lower, upper, usable_days, volume_days, daily_ml;
+    feeding_estimate_t estimate;
+    bool volume, current, comparable;
+} feeding_trend_t;
+
+void feeding_trend(const feeding_data_t *data, int end_day, bool week, unsigned type, bool volume,
+                   bool clock_ready, uint32_t now, feeding_trend_t *out);
+void feeding_week_filtered(const feeding_data_t *data, int end_day, unsigned type, feeding_day_t days[7]);
+feeding_hours_t feeding_hours_filtered(const feeding_data_t *data, int day, unsigned type);
+bool feeding_adjacent_filtered(const feeding_data_t *data, int day, int direction, unsigned type, int *result);
+unsigned feeding_filtered_records(const feeding_data_t *data, uint32_t day, unsigned type,
+                                  feeding_record_order_t order[FEEDING_CAPACITY]);
 
 typedef enum {
     FEED_GUIDE_UNSET, FEED_GUIDE_SPECIAL, FEED_GUIDE_NURSING_NEWBORN,

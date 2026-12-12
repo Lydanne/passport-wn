@@ -628,11 +628,16 @@ void feeding_clear_records(feeding_data_t *data)
 
 void feeding_week(const feeding_data_t *data, int end_day, feeding_day_t days[7])
 {
+    feeding_week_filtered(data, end_day, FEED_TYPE_COUNT, days);
+}
+
+void feeding_week_filtered(const feeding_data_t *data, int end_day, unsigned type, feeding_day_t days[7])
+{
     memset(days, 0, 7 * sizeof(*days));
     for (unsigned i = 0; i < data->count; ++i) {
         const feeding_record_t *record = feeding_record_at(data, i);
         int age = end_day - (int)(record->stamp / MOVEMENT_DAY);
-        if (age >= 0 && age < 7) {
+        if (age >= 0 && age < 7 && (type == FEED_TYPE_COUNT || type == record->type)) {
             feeding_day_t *day = &days[6 - age];
             ++day->count;
             if (record->flags & FEED_RECORD_AMOUNT_CONFIRMED) {
@@ -646,10 +651,16 @@ void feeding_week(const feeding_data_t *data, int end_day, feeding_day_t days[7]
 
 feeding_hours_t feeding_hours(const feeding_data_t *data, int day)
 {
+    return feeding_hours_filtered(data, day, FEED_TYPE_COUNT);
+}
+
+feeding_hours_t feeding_hours_filtered(const feeding_data_t *data, int day, unsigned type)
+{
     feeding_hours_t stats = {0};
     for (unsigned i = 0; i < data->count; ++i) {
-        uint32_t stamp = feeding_record_at(data, i)->stamp;
-        if ((int)(stamp / MOVEMENT_DAY) != day) {
+        const feeding_record_t *record = feeding_record_at(data, i);
+        uint32_t stamp = record->stamp;
+        if ((type != FEED_TYPE_COUNT && type != record->type) || (int)(stamp / MOVEMENT_DAY) != day) {
             continue;
         }
         if (!stats.total || stamp < stats.first) {
@@ -675,9 +686,18 @@ feeding_hours_t feeding_hours(const feeding_data_t *data, int day)
 
 bool feeding_adjacent_day(const feeding_data_t *data, int day, int direction, int *result)
 {
+    return feeding_adjacent_filtered(data, day, direction, FEED_TYPE_COUNT, result);
+}
+
+bool feeding_adjacent_filtered(const feeding_data_t *data, int day, int direction, unsigned type, int *result)
+{
     int nearest = direction < 0 ? -1 : INT32_MAX;
     for (unsigned i = 0; i < data->count; ++i) {
-        int candidate = (int)(feeding_record_at(data, i)->stamp / MOVEMENT_DAY);
+        const feeding_record_t *record = feeding_record_at(data, i);
+        if (type != FEED_TYPE_COUNT && type != record->type) {
+            continue;
+        }
+        int candidate = (int)(record->stamp / MOVEMENT_DAY);
         if (direction < 0 ? candidate < day && candidate > nearest
                           : candidate > day && candidate < nearest) {
             nearest = candidate;
@@ -690,6 +710,142 @@ bool feeding_adjacent_day(const feeding_data_t *data, int day, int direction, in
     return true;
 }
 
+static bool bottle_type(unsigned type)
+{
+    return type >= FEED_TYPE_EXPRESSED && type <= FEED_TYPE_LIQUID;
+}
+
+static void add_observation(feeding_series_t *series, const feeding_record_t *r,
+                            unsigned sample, bool volume)
+{
+    bool confirmed = r->flags & FEED_RECORD_AMOUNT_CONFIRMED;
+    ++series->count;
+    if (confirmed) {
+        ++series->measured;
+        series->ml += r->ml;
+    } else if (r->ml) {
+        series->pending_ml += r->ml;
+    } else {
+        ++series->missing;
+    }
+    unsigned value = volume ? (confirmed ? r->ml : 0) : 1;
+    series->increments[sample] += value;
+    series->total += value;
+}
+
+// Interpolate at the quartiles of the observed remainders. Round the
+// lower endpoint down and the upper one up, including for whole feeds.
+static unsigned quartile(const unsigned *sorted, unsigned count, unsigned q)
+{
+    unsigned pos = (count - 1) * q;
+    unsigned i = pos / 4, part = pos % 4;
+    return part ? sorted[i] + ((sorted[i + 1] - sorted[i]) * part + (q == 3 ? 3 : 0)) / 4 : sorted[i];
+}
+
+void feeding_trend(const feeding_data_t *data, int end_day, bool week, unsigned type, bool volume,
+                   bool clock_ready, uint32_t now, feeding_trend_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    int span = week ? 7 : 1;
+    int first = end_day - span + 1;
+    int today = now / MOVEMENT_DAY;
+    unsigned cutoff = now % MOVEMENT_DAY;
+    out->bins = week ? 7 : 24;
+    out->samples = week ? 7 : FEED_TREND_SAMPLES;
+    out->duration = span * MOVEMENT_DAY;
+    out->current = clock_ready && end_day == today;
+    out->elapsed = out->current ? out->duration - MOVEMENT_DAY + cutoff : out->duration;
+    out->volume = volume;
+    struct { bool seen, invalid; unsigned remaining; } history[7] = {0};
+    bool logged[14] = {0}, measured[7] = {0}, pending = false;
+    bool unsupported = volume && type != FEED_TYPE_COUNT && !bottle_type(type);
+    for (unsigned i = 0; i < data->count; ++i) {
+        const feeding_record_t *r = feeding_record_at(data, i);
+        int day = r->stamp / MOVEMENT_DAY;
+        unsigned time = r->stamp % MOVEMENT_DAY;
+        int offset = day - first;
+        bool current = offset >= 0;
+        if (offset >= -span && offset < span && (!clock_ready || r->stamp <= now)) {
+            logged[offset + span] = true;
+        }
+        if ((type != FEED_TYPE_COUNT && type != r->type) || (clock_ready && r->stamp > now)) {
+            continue;
+        }
+        bool unverified = type != FEED_TYPE_COUNT && !(r->flags & FEED_RECORD_TYPE_CONFIRMED);
+        bool unmeasured = volume && (!(r->flags & FEED_RECORD_AMOUNT_CONFIRMED) || !bottle_type(r->type));
+        int age = today - day;
+        if (out->current && age >= 1 && age <= 7) {
+            history[age - 1].seen = true;
+            history[age - 1].invalid |= unverified || unmeasured;
+            if (time > cutoff) {
+                history[age - 1].remaining += volume ? r->ml : 1;
+            }
+        }
+        if (offset < -span || offset >= span) {
+            continue;
+        }
+        unsigned elapsed = (current ? offset : offset + span) * MOVEMENT_DAY + time;
+        if (elapsed > out->elapsed) {
+            continue;
+        }
+        unsigned sample = elapsed / (out->duration / out->samples);
+        add_observation(current ? &out->actual : &out->previous, r, sample, volume);
+        if (current) {
+            ++out->bars[elapsed / (out->duration / out->bins)];
+            if (week && (!out->current || day < today) && (r->flags & FEED_RECORD_AMOUNT_CONFIRMED)) {
+                out->daily_ml += r->ml;
+                if (!measured[offset]) {
+                    ++out->volume_days;
+                    measured[offset] = true;
+                }
+            }
+            pending |= unverified || unmeasured;
+            unsupported |= volume && !bottle_type(r->type);
+        }
+    }
+    for (int i = 0; i < span; ++i) {
+        out->actual.days += logged[i + span];
+        out->previous.days += logged[i];
+    }
+    if (out->volume_days) {
+        out->daily_ml = (out->daily_ml + out->volume_days / 2) / out->volume_days;
+    }
+    // The open date need not have a feed yet. Require logs for each
+    // completed date before comparing or projecting an entire week.
+    unsigned complete = out->actual.days - (out->current && logged[2 * span - 1]);
+    bool gaps = week && complete < (unsigned)span - out->current;
+    out->comparable = clock_ready && end_day <= today && out->previous.total &&
+                      !gaps && (!week || out->previous.days == 7);
+    if (!out->current) {
+        return;
+    }
+    unsigned remaining[7];
+    for (unsigned i = 0; i < 7; ++i) {
+        if (!history[i].seen || history[i].invalid) {
+            continue;
+        }
+        unsigned j = out->usable_days++;
+        while (j && remaining[j - 1] > history[i].remaining) {
+            remaining[j] = remaining[j - 1];
+            --j;
+        }
+        remaining[j] = history[i].remaining;
+    }
+    if (gaps) {
+        out->estimate = FEED_EST_GAPS;
+    } else if (unsupported) {
+        out->estimate = FEED_EST_COUNTS_ONLY;
+    } else if (pending) {
+        out->estimate = FEED_EST_CHECK;
+    } else if (out->usable_days < FEED_TREND_MIN_DAYS) {
+        out->estimate = FEED_EST_SPARSE;
+    } else {
+        out->estimate = FEED_EST_READY;
+        out->lower = out->actual.total + quartile(remaining, out->usable_days, 1);
+        out->upper = out->actual.total + quartile(remaining, out->usable_days, 3);
+    }
+}
+
 static int compare_record_order(const void *a, const void *b)
 {
     const feeding_record_order_t *left = a, *right = b;
@@ -700,8 +856,8 @@ static int compare_record_order(const void *a, const void *b)
     return (left->index > right->index) - (left->index < right->index);
 }
 
-static unsigned ordered_records(const feeding_data_t *data, uint32_t day, unsigned type,
-                                feeding_record_order_t order[FEEDING_CAPACITY])
+unsigned feeding_filtered_records(const feeding_data_t *data, uint32_t day, unsigned type,
+                                  feeding_record_order_t order[FEEDING_CAPACITY])
 {
     unsigned count = 0;
     for (unsigned i = 0; i < data->count; ++i) {
@@ -721,7 +877,7 @@ feeding_recent_t feeding_recent(const feeding_data_t *data, uint32_t now,
 {
     feeding_recent_t result = {0};
     uint16_t values[FEED_PREFILL_COUNT][FEED_RECENT_MAX];
-    unsigned count = ordered_records(data, UINT32_MAX, FEED_TYPE_COUNT, scratch);
+    unsigned count = feeding_filtered_records(data, UINT32_MAX, FEED_TYPE_COUNT, scratch);
     uint32_t newer = 0;
     for (unsigned i = 0; i < count; ++i) {
         const feeding_record_t *r = feeding_record_at(data, scratch[i].index);
@@ -754,6 +910,8 @@ feeding_recent_t feeding_recent(const feeding_data_t *data, uint32_t now,
     for (unsigned k = 0; k < FEED_PREFILL_COUNT; ++k) {
         unsigned n = result.count[k];
         if (n >= FEED_RECENT_MIN) {
+            result.lower[k] = values[k][(n - 1) / 4];
+            result.upper[k] = values[k][(3 * (n - 1) + 3) / 4];
             result.ml[k] = (values[k][(n - 1) / 2] + values[k][n / 2] + 1u) / 2;
         }
     }
@@ -790,7 +948,7 @@ feeding_recent_t feeding_recent(const feeding_data_t *data, uint32_t now,
 
 unsigned feeding_day_records(const feeding_data_t *data, int day, feeding_record_order_t order[FEEDING_CAPACITY])
 {
-    return day < 0 ? 0 : ordered_records(data, (uint32_t)day, FEED_TYPE_COUNT, order);
+    return day < 0 ? 0 : feeding_filtered_records(data, (uint32_t)day, FEED_TYPE_COUNT, order);
 }
 
 static unsigned same_type_ordinal(const feeding_data_t *data, const feeding_record_t *record,
@@ -812,7 +970,7 @@ feeding_record_page_t feeding_record_page(const feeding_data_t *data, uint32_t d
                                          unsigned type, unsigned page,
                                          feeding_record_order_t order[FEEDING_CAPACITY])
 {
-    feeding_record_page_t result = {.total = ordered_records(data, day, type, order)};
+    feeding_record_page_t result = {.total = feeding_filtered_records(data, day, type, order)};
     if (!result.total) {
         return result;
     }

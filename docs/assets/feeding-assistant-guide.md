@@ -91,10 +91,12 @@ flowchart TD
   volume still count toward the number of feeds. Both the device and the web list
   show the most recently saved record first at the same timestamp. When the log
   reaches 1,024 entries, delete a record before adding another.
-- Today's chart and the chart for a selected date count feeds over 24 hours. They
-  highlight a peak only when one hour has the highest count. Seven Days displays
-  its date range and highlights the selected day. Going back keeps the date you
-  were viewing. You can also open a day with no entries.
+- Gold steps show cumulative confirmed volume or feed count. Gray steps show the prior period. Dashes and a tilde mark estimates. Short bars and their labels always show actual counts on the same axis, by hour for a day and by date for Seven Days. A current value that is also the maximum is labeled once. No confirmed volume appears as “-- mL”. Press OK to drill down and hold OK to return to the selected date.
+- On a daily chart, tap Up to switch metrics or hold Up or Down to move between matching dates and today. In Seven Days, tap Up or Down to select a date, including empty dates. Hold Up for the previous seven days or Down for the next seven.
+- The top-right arrows surround the active type, initially All. To focus them, tap Down on a daily chart, Down after the final date in Seven Days, or Up on the first entry or Down on the last entry in the log. Press OK in an empty log. Tap Up or Down to preview a type, press OK to apply or hold OK to cancel. Holding a direction cancels the preview and changes week or date. Charts and records share the filter until you return Home. Edited entries that no longer match leave the list.
+- With All highlighted, tap Up and press OK to open Trend Options. Change the metric, restore All or open Statistics. The per-feed mean includes confirmed volumes only. The seven-day daily mean uses finished dates with confirmed volumes. Today's statistics for one bottle type show a typical range from the latest 20 matching feeds within seven days when at least five have confirmed type and volume.
+- Today compares with yesterday through the same time. The rolling seven days ending today compare with the preceding seven through the same cutoff. The difference on the right uses the primary metric on the left. Past periods compare full days or weeks. Missing comparisons, gaps in full dates or an invalid clock suppress the difference. Future entries remain editable in the log but do not contribute to the current chart or estimate.
+- Estimates describe recorded habits. The device adds the middle half of the previous seven days' remaining counts or volumes after this time of day to the observed total. It needs at least five eligible dates. The seven-day projection adds today's remainder once. Only ongoing periods have estimates. Missing days, too few samples or records needing review can prevent an estimate. Nursing and combined feeds only support count estimates. Estimates do not set intake targets, create entries or change reminders.
 - Duplicate protection starts enabled. After a save, Home shows how many
   seconds remain in the one-minute protection window. Tapping a record button during
   that window shows that the attempt was blocked and plays two short descending notes.

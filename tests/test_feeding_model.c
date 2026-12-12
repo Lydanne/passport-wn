@@ -534,6 +534,82 @@ static void recent_statistics(void)
     assert(!feeding_daily_reference(&data.settings, age_in_month(6)).max_ml);
 }
 
+static void trend_statistics(void)
+{
+    feeding_data_t data;
+    feeding_defaults(&data);
+    uint32_t now = stamp(20, 12, 0);
+    int today = now / MOVEMENT_DAY;
+    feeding_record_t r = {.type = FEED_TYPE_POWDER, .ml = 80,
+                          .flags = FEED_RECORD_TYPE_CONFIRMED | FEED_RECORD_AMOUNT_CONFIRMED};
+    feeding_trend_t t;
+    for (int i = 1; i <= 13; ++i) {
+        r.stamp = now - i * MOVEMENT_DAY;
+        assert(feeding_append(&data, r));
+        // Exact cutoff counts in the comparison. One second later counts
+        // only in the historical remainder, even in the same chart bucket.
+        ++r.stamp;
+        assert(feeding_append(&data, r));
+    }
+    r.stamp = now;
+    r.ml = 90;
+    assert(feeding_append(&data, r));
+    assert(feeding_append(&data, r));
+    ++r.stamp;
+    assert(feeding_append(&data, r));
+    feeding_trend(&data, today, false, FEED_TYPE_POWDER, true, true, now, &t);
+    assert(t.comparable && t.previous.total == 80 && t.actual.total == 180);
+    assert(t.actual.measured == 2 && t.actual.increments[48] == 180 && t.bars[12] == 2);
+    assert(t.usable_days == 7 && t.estimate == FEED_EST_READY && t.lower == 260 && t.upper == 260);
+    feeding_trend(&data, today, true, FEED_TYPE_POWDER, true, true, now, &t);
+    assert(t.comparable && t.previous.total == 1040 && t.actual.total == 1140);
+    assert(t.volume_days == 6 && t.daily_ml == 160);
+    assert(t.bins == 7 && t.actual.increments[6] == 180 && t.bars[6] == 2);
+    assert(t.estimate == FEED_EST_READY && t.lower == 1220 && t.upper == 1220);
+    feeding_trend(&data, today - 1, false, FEED_TYPE_POWDER, false, true, now, &t);
+    assert(t.estimate == FEED_EST_HISTORY && t.previous.total == 2 && t.actual.total == 2);
+    r.stamp = now - 1;
+    r.flags = FEED_RECORD_TYPE_CONFIRMED;
+    assert(feeding_append(&data, r));
+    feeding_trend(&data, today, false, FEED_TYPE_POWDER, true, true, now, &t);
+    assert(t.actual.pending_ml == 90 && t.actual.total == 180 && t.estimate == FEED_EST_CHECK);
+    assert(t.bars[11] == 1 && t.bars[12] == 2);
+    feeding_trend(&data, today, false, FEED_TYPE_POWDER, false, true, now, &t);
+    assert(t.actual.total == 3 && t.lower == 4 && t.upper == 4);
+    r.type = FEED_TYPE_NURSING;
+    r.ml = 0;
+    assert(feeding_append(&data, r));
+    feeding_trend(&data, today, false, FEED_TYPE_COUNT, true, true, now, &t);
+    assert(t.actual.count == 4 && t.actual.missing == 1 && t.estimate == FEED_EST_COUNTS_ONLY);
+    feeding_trend(&data, today, false, FEED_TYPE_NURSING, false, true, now, &t);
+    assert(t.actual.total == 1 && !t.comparable && t.estimate == FEED_EST_SPARSE);
+    feeding_trend(&data, today, false, FEED_TYPE_COUNT, false, false, now, &t);
+    assert(!t.comparable && t.estimate == FEED_EST_HISTORY);
+
+    feeding_defaults(&data);
+    r.type = FEED_TYPE_POWDER;
+    r.flags |= FEED_RECORD_AMOUNT_CONFIRMED;
+    for (int i = 1; i <= 5; ++i) {
+        r.stamp = now - i * MOVEMENT_DAY + 20;
+        r.ml = 10 * i;
+        assert(feeding_append(&data, r));
+        feeding_trend(&data, today, false, FEED_TYPE_POWDER, true, true, now, &t);
+        assert(t.estimate == (i < 5 ? FEED_EST_SPARSE : FEED_EST_READY));
+    }
+    assert(t.lower == 20 && t.upper == 40 && !t.actual.count);
+    feeding_trend(&data, today, true, FEED_TYPE_POWDER, true, true, now, &t);
+    assert(t.estimate == FEED_EST_GAPS && !t.comparable);
+    feeding_defaults(&data);
+    r.stamp = stamp(20, 23, 59) + 59;
+    r.ml = FEEDING_MAX_ML;
+    for (unsigned i = 0; i < FEEDING_CAPACITY; ++i) {
+        assert(feeding_append(&data, r));
+    }
+    feeding_trend(&data, today, false, FEED_TYPE_COUNT, true, true, r.stamp, &t);
+    assert(t.bars[23] == FEEDING_CAPACITY && t.actual.total == FEEDING_CAPACITY * FEEDING_MAX_ML);
+    assert(t.actual.increments[FEED_TREND_SAMPLES - 1] == t.actual.total);
+}
+
 int main(void)
 {
     counts_and_details();
@@ -545,5 +621,6 @@ int main(void)
     automatic_age_and_interval();
     record_defaults();
     recent_statistics();
+    trend_statistics();
     puts("Feeding model tests passed");
 }

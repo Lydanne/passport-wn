@@ -31,7 +31,7 @@
 typedef enum {
     PAGE_HOME, PAGE_MENU, PAGE_NOISE, PAGE_WEEK, PAGE_TODAY, PAGE_HISTORY, PAGE_RECORD, PAGE_RETRY,
     PAGE_SETTINGS, PAGE_SETTINGS_GROUP, PAGE_CLOCK, PAGE_FIRST, PAGE_RECORD_TIME, PAGE_UNDO,
-    PAGE_REFERENCE, PAGE_PREPARATION, PAGE_TRANSFER, PAGE_HOURS,
+    PAGE_REFERENCE, PAGE_PREPARATION, PAGE_TRANSFER, PAGE_HOURS, PAGE_TREND_OPTIONS, PAGE_STATS,
     PAGE_BIRTH, PAGE_BIRTH_GUIDE, PAGE_BIRTH_CONFIRM, PAGE_CLEAR_RECORDS, PAGE_EDIT_EXIT, PAGE_SCHEDULE, PAGE_AGE, PAGE_DAILY,
 } page_t;
 
@@ -120,6 +120,15 @@ static struct {
     bool fallback;
 } s_schedule;
 static settings_group_t s_settings_group;
+// View preferences live only until the user returns to the home screen.
+static unsigned s_filter = FEED_TYPE_COUNT;
+static bool s_trend_volume = true, s_filter_focus, s_day_from_home;
+static page_position_t s_options_back;
+static unsigned s_filter_before, s_filter_index;
+enum { FILTER_OPTIONS = FEED_TYPE_COUNT + 1 };
+static feeding_trend_t s_trend;
+static const unsigned filters[] = {FEED_TYPE_COUNT, FEED_TYPE_NURSING, FEED_TYPE_EXPRESSED,
+                                   FEED_TYPE_POWDER, FEED_TYPE_LIQUID, FEED_TYPE_MIXED, FEED_TYPE_UNKNOWN};
 static int s_history_day, s_week_day, s_hours_day;
 static page_t s_page, s_clock_back, s_history_back;
 static page_position_t s_birth_save_to;
@@ -179,6 +188,12 @@ static void go(page_t page, unsigned focus)
     if (s_page == PAGE_NOISE && page != PAGE_NOISE) {
         stop_noise();
     }
+    if (page == PAGE_HOME) {
+        s_filter = FEED_TYPE_COUNT;
+        s_trend_volume = true;
+        s_day_from_home = false;
+    }
+    s_filter_focus = false;
     s_page = page;
     s_focus = focus;
     s_editing = false;
@@ -865,7 +880,7 @@ static void return_from_record(void)
             s_history_focus = 0;
         }
     }
-    unsigned count = feeding_day_records(&s_data, s_history_day, s_record_order);
+    unsigned count = feeding_filtered_records(&s_data, s_history_day, s_filter, s_record_order);
     if (s_history_focus >= count) {
         s_history_focus = count ? count - 1 : 0;
     }
@@ -914,7 +929,9 @@ static void save_record_edit(page_position_t destination, uint32_t stamp, int64_
         rebase_alarm(at);
     }
     finish_editor(PAGE_RECORD, destination);
-    notify("已更新记录", at);
+    bool moved = s_page == PAGE_HISTORY && ((s_filter != FEED_TYPE_COUNT && record.type != s_filter) ||
+                                            (int)(record.stamp / MOVEMENT_DAY) != s_history_day);
+    notify(moved ? "已移出当前列表" : "已更新记录", at);
 }
 
 static void save_new_record(int64_t at)
@@ -1033,6 +1050,7 @@ static void home_action(bsp_btn_t button, bool held, int64_t input_at, int64_t n
         s_week_day = s_clock_ready ? today_day() : history_end();
         go(PAGE_WEEK, 0);
     } else if (button == BSP_BTN_DOWN) {
+        s_day_from_home = true;
         go(PAGE_TODAY, 0);
     } else {
         go(PAGE_MENU, 0);
@@ -1751,7 +1769,17 @@ static void back(int64_t now)
     case PAGE_RETRY:
         go(PAGE_HOME, 0);
         break;
+    case PAGE_STATS:
+        go(PAGE_TREND_OPTIONS, 2);
+        break;
+    case PAGE_TREND_OPTIONS:
+        go(s_options_back.page, s_options_back.focus);
+        break;
     case PAGE_HISTORY:
+        if (s_history_back == PAGE_TODAY && s_history_day != today_day()) {
+            open_hours(s_history_day);
+            break;
+        }
         if (s_history_back == PAGE_HOURS) {
             s_hours_day = s_history_day;
         }
@@ -1759,7 +1787,7 @@ static void back(int64_t now)
         break;
     case PAGE_HOURS:
         s_week_day = s_hours_day;
-        go(PAGE_WEEK, 0);
+        go(s_day_from_home ? PAGE_HOME : PAGE_WEEK, 0);
         break;
     case PAGE_RECORD: leave_record_editor((page_position_t){PAGE_HISTORY, 0}); break;
     case PAGE_SETTINGS: go(PAGE_MENU, MENU_SETTINGS); break;
@@ -1808,6 +1836,80 @@ static void return_home(int64_t now)
     }
 }
 
+static void open_filter(void)
+{
+    s_filter_before = s_filter;
+    s_options_back = (page_position_t){s_page, s_focus};
+    s_filter_index = 0;
+    while (s_filter_index < FEED_TYPE_COUNT && filters[s_filter_index] != s_filter) {
+        ++s_filter_index;
+    }
+    s_filter_focus = true;
+    s_notice = NULL;
+}
+
+static void filter_action(bsp_btn_t button, bool held)
+{
+    if (button == BSP_BTN_OK || held) {
+        if (held || s_filter_index == FILTER_OPTIONS) {
+            s_filter = s_filter_before;
+            s_focus = s_options_back.focus;
+        }
+        s_filter_focus = false;
+        if (!held && s_filter_index == FILTER_OPTIONS) {
+            go(PAGE_TREND_OPTIONS, 0);
+        }
+        return;
+    }
+    s_filter_index = wrap(s_filter_index, button == BSP_BTN_UP ? -1 : 1, 0, FILTER_OPTIONS);
+    s_filter = s_filter_index == FILTER_OPTIONS ? s_filter_before : filters[s_filter_index];
+    s_focus = s_filter == s_filter_before ? s_options_back.focus : 0;
+}
+
+static void trend_options_action(bsp_btn_t button)
+{
+    if (s_page == PAGE_STATS) {
+        if (button == BSP_BTN_OK) {
+            go(PAGE_TREND_OPTIONS, 2);
+        }
+        return;
+    }
+    if (button != BSP_BTN_OK) {
+        s_focus = wrap(s_focus, button == BSP_BTN_UP ? -1 : 1, 0, 3);
+        return;
+    }
+    unsigned action = s_focus;
+    if (action == 2) {
+        go(PAGE_STATS, 0);
+        return;
+    }
+    go(s_options_back.page, s_options_back.focus);
+    if (action == 0) {
+        open_filter();
+    } else if (action == 1) {
+        s_trend_volume = !s_trend_volume;
+    } else {
+        s_filter = FEED_TYPE_COUNT;
+        s_focus = 0;
+    }
+}
+
+static int adjacent_day(int from, int direction, int64_t now)
+{
+    int day, today = today_day();
+    bool found = feeding_adjacent_filtered(&s_data, from, direction, s_filter, &day);
+    if (today >= 0 &&
+        ((direction > 0 && today > from && (!found || today < day)) ||
+         (direction < 0 && today < from && (!found || today > day)))) {
+        return today;
+    }
+    if (!found) {
+        notify(direction < 0 ? "没有更早记录" : "没有更新记录", now);
+        return from;
+    }
+    return day;
+}
+
 static void history_action(bsp_btn_t button, bool held, int64_t now)
 {
     if (s_history_day < 0) {
@@ -1816,31 +1918,22 @@ static void history_action(bsp_btn_t button, bool held, int64_t now)
         }
         return;
     }
+    int direction = button == BSP_BTN_UP ? -1 : 1;
     if (held && button != BSP_BTN_OK) {
-        int direction = button == BSP_BTN_UP ? -1 : 1;
-        int day;
-        bool found = feeding_adjacent_day(&s_data, s_history_day, direction, &day);
-        int today = today_day();
-        // Include today even when there are no records on that date yet.
-        if (today >= 0 &&
-            ((direction > 0 && today > s_history_day && (!found || today < day)) ||
-             (direction < 0 && today < s_history_day && (!found || today > day)))) {
-            day = today;
-            found = true;
-        }
-        if (found) {
+        int day = adjacent_day(s_history_day, direction, now);
+        if (day != s_history_day) {
             s_history_day = day;
-            s_history_follow_today = s_history_back == PAGE_TODAY && day == today;
-            s_focus = 0;
-        } else {
-            notify(direction < 0 ? "没有更早记录" : "没有更新记录", now);
+            s_history_follow_today = s_history_back == PAGE_TODAY && day == today_day();
+            go(PAGE_HISTORY, 0);
         }
         return;
     }
-    unsigned count = feeding_day_records(&s_data, s_history_day, s_record_order);
-    if (button != BSP_BTN_OK) {
-        int direction = button == BSP_BTN_UP ? -1 : 1;
-        s_focus = count ? adjust(s_focus, direction, 0, count - 1) : 0;
+    unsigned count = feeding_filtered_records(&s_data, s_history_day, s_filter, s_record_order);
+    if (!count || (button == BSP_BTN_UP && !s_focus) ||
+        (button == BSP_BTN_DOWN && s_focus + 1 == count)) {
+        open_filter();
+    } else if (button != BSP_BTN_OK) {
+        s_focus = adjust(s_focus, direction, 0, count - 1);
     } else if (s_focus < count) {
         s_history_focus = s_focus;
         open_record(feeding_record_at(&s_data, s_record_order[s_focus].index));
@@ -2165,6 +2258,13 @@ static void apply_action(input_t input, bool held, int64_t now)
         home_action(input.button, held, input.at, now);
         return;
     }
+    if (s_filter_focus) {
+        filter_action(input.button, held);
+        // Long direction presses keep their normal day/week navigation.
+        if (!held || input.button == BSP_BTN_OK) {
+            return;
+        }
+    }
     if (input.button == BSP_BTN_OK && held) {
         back(now);
         return;
@@ -2184,6 +2284,10 @@ static void apply_action(input_t input, bool held, int64_t now)
         }
         return;
     }
+    if (s_page == PAGE_TREND_OPTIONS || s_page == PAGE_STATS) {
+        trend_options_action(input.button);
+        return;
+    }
     if (s_page == PAGE_WEEK) {
         int direction = input.button == BSP_BTN_UP ? -1 : 1;
         week_selection_t week = week_selection(held ? direction : 0);
@@ -2191,10 +2295,15 @@ static void apply_action(input_t input, bool held, int64_t now)
             if (input.button == BSP_BTN_OK) {
                 open_clock(PAGE_HOME);
             }
+        } else if (held) {
+            // A long press always moves by a full week, even from the filter header.
+            s_week_day = week.selected;
         } else if (input.button == BSP_BTN_OK) {
             open_hours(week.selected);
+        } else if (direction > 0 && week.selected == week.last) {
+            open_filter();
         } else {
-            s_week_day = held ? week.selected : adjust(week.selected, direction, week.first, week.last);
+            s_week_day = adjust(week.selected, direction, week.first, week.last);
         }
         return;
     }
@@ -2203,22 +2312,27 @@ static void apply_action(input_t input, bool held, int64_t now)
         s_focus = wrap(s_focus, input.button == BSP_BTN_UP ? -1 : 1, 0, count - 1);
         return;
     }
-    if (s_page == PAGE_HOURS) {
-        if (input.button == BSP_BTN_OK) {
-            open_history(PAGE_HOURS);
-        } else {
-            int direction = input.button == BSP_BTN_UP ? -1 : 1;
-            feeding_adjacent_day(&s_data, s_hours_day, direction, &s_hours_day);
-        }
-        return;
-    }
-    if (s_page == PAGE_TODAY) {
-        if (input.button == BSP_BTN_OK && s_storage) {
-            if (s_clock_ready) {
-                open_history(PAGE_TODAY);
-            } else {
-                open_clock(PAGE_TODAY);
+    if (s_page == PAGE_HOURS || s_page == PAGE_TODAY) {
+        int day = s_page == PAGE_TODAY ? today_day() : s_hours_day;
+        if (day < 0 || !s_storage) {
+            if (input.button == BSP_BTN_OK && s_storage) {
+                open_clock(s_page);
             }
+        } else if (input.button == BSP_BTN_OK) {
+            open_history(s_page);
+        } else if (held) {
+            int next = adjacent_day(day, input.button == BSP_BTN_UP ? -1 : 1, now);
+            if (next != day) {
+                if (s_day_from_home && next == today_day()) {
+                    go(PAGE_TODAY, 0);
+                } else {
+                    open_hours(next);
+                }
+            }
+        } else if (input.button == BSP_BTN_UP) {
+            s_trend_volume = !s_trend_volume;
+        } else {
+            open_filter();
         }
         return;
     }
@@ -2901,6 +3015,20 @@ static void view_record(feeding_view_t *view, char subtitle[48])
 
 enum { ROW_TIME_BYTES = 12 };
 
+static void view_filter(feeding_view_t *view)
+{
+    view->filter = s_filter == FEED_TYPE_COUNT ? "全部" : feeding_ui_type(s_filter);
+    view->filter_focus = s_filter_focus;
+    if (s_filter_focus) {
+        if (s_filter_index == FILTER_OPTIONS) {
+            view->filter = "趋势选项";
+            view->footer = "OK键进入 · 长按取消";
+        } else {
+            view->footer = "上下切换 OK确认 长按取消";
+        }
+    }
+}
+
 static void view_history(feeding_view_t *view, char date_title[32], char summary[48], char detail[48],
                          char times[FEED_UI_RECORDS_PER_PAGE][ROW_TIME_BYTES])
 {
@@ -2916,10 +3044,10 @@ static void view_history(feeding_view_t *view, char date_title[32], char summary
         view->title = date_title;
     }
     feeding_day_t days[7];
-    feeding_week(&s_data, s_history_day, days);
+    feeding_week_filtered(&s_data, s_history_day, s_filter, days);
     feeding_day_t stats = days[6];
     if (!stats.count) {
-        snprintf(summary, 48, "当日暂无记录");
+        snprintf(summary, 48, "%s", s_filter == FEED_TYPE_COUNT ? "当日暂无记录" : "当日无匹配记录");
     } else if (stats.confirmed_ml) {
         snprintf(summary, 48, "%u 次 · 已确认 %u mL", stats.count, stats.confirmed_ml);
         if (stats.pending_ml) {
@@ -2931,12 +3059,20 @@ static void view_history(feeding_view_t *view, char date_title[32], char summary
     } else {
         snprintf(summary, 48, "%u 次 · 暂无奶量", stats.count);
     }
+    if (stats.count >= 100 || stats.confirmed_ml >= 10000 || stats.pending_ml >= 10000) {
+        snprintf(summary, 48, "%u次  确认%u mL", stats.count, stats.confirmed_ml);
+        if (stats.pending_ml) {
+            snprintf(detail, 48, "待确认 %u mL", stats.pending_ml);
+            view->subtitle_detail = detail;
+        }
+    }
     view->subtitle = summary;
-    view->footer = stats.count ? "长按上下换日 · OK键明细" : "长按上下键切换记录日期";
-    unsigned record_count = feeding_day_records(&s_data, s_history_day, s_record_order);
+    unsigned record_count = feeding_filtered_records(&s_data, s_history_day, s_filter, s_record_order);
     view_list_pages(view, s_focus, record_count, FEED_UI_RECORDS_PER_PAGE);
     unsigned start = s_focus / FEED_UI_RECORDS_PER_PAGE * FEED_UI_RECORDS_PER_PAGE;
-    view->focus = s_focus - start;
+    view->footer = record_count ? "上至筛选 长按换日 OK明细" : "OK键筛选 · 长按返回";
+    view_filter(view);
+    view->focus = s_filter_focus ? FEED_UI_MAX_ROWS : s_focus - start;
     for (unsigned row = 0; row < FEED_UI_RECORDS_PER_PAGE && start + row < record_count; ++row) {
         const feeding_record_t *record = feeding_record_at(&s_data, s_record_order[start + row].index);
         bool has_type = record->type != FEED_TYPE_UNKNOWN;
@@ -2976,27 +3112,15 @@ static void view_week(feeding_view_t *view, char range[48])
                  first.year, first.month, first.day, last.year, last.month, last.day);
     }
     view->subtitle = range;
-    view->subtitle_detail = "短按上下选日 · 长按切周";
-    view->footer = "OK键看趋势 · 长按返回";
     view->week_last_day = week.last;
     view->page_count = week.pages;
     view->page_number = week.page;
     view->focus = week.selected - week.end + MOVEMENT_WEEK_DAYS - 1;
-    feeding_week(&s_data, week.end, view->week);
-    movement_date_t selected = movement_date_decode((uint32_t)week.selected * MOVEMENT_DAY);
-    feeding_day_t stats = view->week[view->focus];
-    snprintf(view->rows[0].value, sizeof(view->rows[0].value), "%02d/%02d · %u 次",
-             selected.month, selected.day, stats.count);
-    if (stats.confirmed_ml) {
-        snprintf(view->rows[1].value, sizeof(view->rows[1].value), "已确认 %u mL", stats.confirmed_ml);
-        if (stats.pending_ml) {
-            snprintf(view->rows[2].value, sizeof(view->rows[2].value), "待确认 %u mL", stats.pending_ml);
-        }
-    } else if (stats.pending_ml) {
-        snprintf(view->rows[1].value, sizeof(view->rows[1].value), "待确认 %u mL", stats.pending_ml);
-    } else {
-        value_text(view, 1, "暂无奶量");
-    }
+    feeding_week_filtered(&s_data, week.end, s_filter, view->week);
+    view->footer = "上下选日 长按切周 OK查看";
+    view_filter(view);
+    feeding_trend(&s_data, week.end, true, s_filter, s_trend_volume, s_clock_ready, s_now, &s_trend);
+    view->trend = &s_trend;
 }
 
 static void view_hours(feeding_view_t *view, char date[48], int day)
@@ -3017,8 +3141,69 @@ static void view_hours(feeding_view_t *view, char date[48], int day)
     movement_date_t selected = movement_date_decode((uint32_t)day * MOVEMENT_DAY);
     snprintf(date, 48, "%04d/%02d/%02d · 按小时", selected.year, selected.month, selected.day);
     view->subtitle = date;
-    view->footer = follows_today ? "OK键 看记录   长按 返回" : "上下选日 · OK键看记录";
-    view->hours = feeding_hours(&s_data, day);
+    view->footer = "上切换 下筛选 OK键记录";
+    view->hours = feeding_hours_filtered(&s_data, day, s_filter);
+    view_filter(view);
+    feeding_trend(&s_data, day, false, s_filter, s_trend_volume, s_clock_ready, s_now, &s_trend);
+    view->trend = &s_trend;
+}
+
+static void view_trend_options(feeding_view_t *view, char detail[48])
+{
+    view->hints_below = true;
+    const char *type = s_filter == FEED_TYPE_COUNT ? "全部" : feeding_ui_type(s_filter);
+    if (s_page == PAGE_TREND_OPTIONS) {
+        const char *const names[] = {"喂养筛选", "切换指标", "统计详情", "恢复全部"};
+        view->title = "趋势选项";
+        row_names(view, names, 4);
+        value_text(view, 0, type);
+        value_text(view, 1, s_trend_volume ? "奶量" : "次数");
+        view->subtitle = "金线本期  灰线同期";
+        view->subtitle_detail = "虚线预计  矮柱次数";
+        return;
+    }
+    bool week = s_options_back.page == PAGE_WEEK;
+    int day = week ? week_selection(0).end : s_options_back.page == PAGE_TODAY ? today_day() :
+              s_options_back.page == PAGE_HISTORY ? s_history_day : s_hours_day;
+    feeding_trend(&s_data, day, week, s_filter, s_trend_volume, s_clock_ready, s_now, &s_trend);
+    const feeding_series_t *a = &s_trend.actual;
+    const char *const names[] = {"喂养方式", "总次数", "已确认量", "待确认量", "未填奶量", "次均奶量", "预测样本"};
+    view->title = week ? "七日统计" : "当日统计";
+    row_names(view, names, 7);
+    view->focus = 7;
+    value_text(view, 0, type);
+    snprintf(view->rows[1].value, 48, "%u 次", a->count);
+    value_amount(view, 2, a->ml);
+    if (a->pending_ml) {
+        value_amount(view, 3, a->pending_ml);
+    } else {
+        value_text(view, 3, "无");
+    }
+    snprintf(view->rows[4].value, 48, "%u 笔", a->missing);
+    value_amount(view, 5, a->measured ? (a->ml + a->measured / 2) / a->measured : 0);
+    if (s_trend.current) {
+        snprintf(view->rows[6].value, 48, "%u 天", s_trend.usable_days);
+    } else {
+        value_text(view, 6, "不预测");
+    }
+    snprintf(detail, 48, "次均按已确认的%u笔", a->measured);
+    view->subtitle = detail;
+    view->subtitle_detail = "预计仅反映记录习惯";
+    if (week) {
+        if (s_trend.volume_days) {
+            snprintf(detail, 48, "%u天日均 %u mL", s_trend.volume_days, s_trend.daily_ml);
+        } else {
+            snprintf(detail, 48, "有记录 %u 天", a->days);
+        }
+    }
+    if (!week && s_trend.current && s_filter >= FEED_TYPE_EXPRESSED && s_filter <= FEED_TYPE_LIQUID) {
+        feeding_recent_t recent = feeding_recent(&s_data, s_now, s_record_order);
+        unsigned k = s_filter - FEED_TYPE_EXPRESSED;
+        if (recent.count[k] >= FEED_RECENT_MIN) {
+            snprintf(detail, 48, "近期单次 %u-%u mL", recent.lower[k], recent.upper[k]);
+        }
+    }
+    view->footer = "OK键 返回";
 }
 
 static void view_preparation(feeding_view_t *view)
@@ -3176,6 +3361,8 @@ static void render(void)
             view.footer = s_noise_until ? "OK键 停止   长按 返回" : "OK键 播放   长按 返回";
         }
         break;
+    case PAGE_TREND_OPTIONS:
+    case PAGE_STATS: view_trend_options(&view, subtitle); break;
     case PAGE_WEEK: view_week(&view, subtitle); break;
     case PAGE_TODAY: view_hours(&view, subtitle, today_day()); break;
     case PAGE_HOURS: view_hours(&view, subtitle, s_hours_day); break;
@@ -3503,6 +3690,9 @@ void app_main(void)
             int day = today_day();
             if (day != s_history_day) {
                 s_history_day = day;
+                if (s_filter_focus) {
+                    s_options_back.focus = 0;
+                }
                 s_focus = 0;
                 dirty = true;
             }
@@ -3544,10 +3734,11 @@ void app_main(void)
             bsp_display_backlight(backlight);
         }
         bool home_tick = s_page == PAGE_HOME && rendered_at != s_now;
-        bool age_tick = (s_page == PAGE_REFERENCE || s_page == PAGE_SETTINGS_GROUP ||
-                         s_page == PAGE_AGE || s_page == PAGE_DAILY || s_page == PAGE_SCHEDULE) &&
+        bool page_tick = (s_page == PAGE_REFERENCE || s_page == PAGE_SETTINGS_GROUP ||
+                         s_page == PAGE_AGE || s_page == PAGE_DAILY || s_page == PAGE_SCHEDULE ||
+                         s_page == PAGE_TODAY || s_page == PAGE_HOURS || s_page == PAGE_WEEK || s_page == PAGE_STATS) &&
                         rendered_at / 60 != s_now / 60;
-        if (!(dirty || home_tick || age_tick || waking) || !bsp_lvgl_lock(50)) {
+        if (!(dirty || home_tick || page_tick || waking) || !bsp_lvgl_lock(50)) {
             continue;
         }
         render();

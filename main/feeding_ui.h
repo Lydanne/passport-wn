@@ -53,6 +53,9 @@ typedef struct {
     unsigned page_number, page_count;
     bool editing, hints_below;
     feeding_ui_row_t rows[FEED_UI_MAX_ROWS];
+    const feeding_trend_t *trend;
+    const char *filter;
+    bool filter_focus;
     int week_end, week_last_day;
     feeding_day_t week[MOVEMENT_WEEK_DAYS];
     feeding_hours_t hours;

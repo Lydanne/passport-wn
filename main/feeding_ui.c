@@ -127,10 +127,40 @@ static void footer(const feeding_view_t *view)
     }
 }
 
+static int label_width(const char *text, const lv_font_t *font)
+{
+    lv_point_t size;
+    lv_text_get_size(&size, text, font, 0, 0, INT32_MAX, LV_TEXT_FLAG_NONE);
+    return size.x;
+}
+
+// Shared by both trend pages and the paged record list. The right
+// edge remains fixed as the selected type changes length.
+static void filter_title(const feeding_view_t *view)
+{
+    block(s_screen, 18, 8, 19, 3, 1, gold);
+    if (label_width(view->title, &feeding_font_24) > 100) {
+        small(16, 19, 94, ink, view->title);
+    } else {
+        text_at(s_screen, 13, 13, 100, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, view->title);
+    }
+    char label[40];
+    snprintf(label, sizeof(label), "◀%s▶", view->filter);
+    if (view->filter_focus) {
+        block(s_screen, 113, 16, 114, 25, 6, highlight);
+    }
+    text_at(s_screen, 112, 19, 112, &feeding_font_16, view->filter_focus ? accent : muted,
+            LV_TEXT_ALIGN_RIGHT, label);
+}
+
 static void title(const feeding_view_t *view)
 {
-    block(s_screen, 18, 13, 19, 3, 1, gold);
-    text_at(s_screen, 17, 20, 206, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, view->title);
+    if (view->filter) {
+        filter_title(view);
+    } else {
+        block(s_screen, 18, 13, 19, 3, 1, gold);
+        text_at(s_screen, 17, 20, 206, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, view->title);
+    }
     if (!view->hints_below) {
         small(18, 54, 204, muted, view->subtitle ? view->subtitle : "");
         if (view->subtitle_detail) {
@@ -140,7 +170,13 @@ static void title(const feeding_view_t *view)
     if (view->page_count) {
         char marker[24];
         snprintf(marker, sizeof(marker), "%u/%u", view->page_number, view->page_count);
-        text_at(s_screen, 140, 28, 82, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, marker);
+        if (view->filter) {
+            if (!view->notice) {
+                text_at(s_screen, 141, 268, 82, &lv_font_montserrat_14, muted, LV_TEXT_ALIGN_RIGHT, marker);
+            }
+        } else {
+            text_at(s_screen, 140, 28, 82, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, marker);
+        }
     }
 }
 
@@ -600,91 +636,320 @@ static void draw_list(const feeding_view_t *view)
     footer(view);
 }
 
-static void draw_week(const feeding_view_t *view)
+static void trend_header(const feeding_view_t *view)
 {
-    title(view);
-    if (view->week_end >= 0) {
-        unsigned highest = 1;
-        for (unsigned i = 0; i < MOVEMENT_WEEK_DAYS; ++i) {
-            if (view->week[i].count > highest) {
-                highest = view->week[i].count;
-            }
-        }
-        enum { chart_bottom = 176 };
-        block(s_screen, 13, 99, 214, 107, 14, sheet);
-        block(s_screen, 22, chart_bottom + 1, 196, 1, 0, grid);
-        for (int i = 0; i < MOVEMENT_WEEK_DAYS; ++i) {
-            int x = 22 + 28 * i;
-            int day = view->week_end - (MOVEMENT_WEEK_DAYS - 1) + i;
-            if (day < 0 || day > view->week_last_day) {
-                center(x, 181, 28, &feeding_font_16, muted, "–");
-                continue;
-            }
-            const feeding_day_t *stats = &view->week[i];
-            bool active = (unsigned)i == view->focus;
-            int height = stats->count ? 6 + 46 * stats->count / highest : 2;
-            block(s_screen, x + 3, chart_bottom - height, 22, height, 4, active ? gold : bar);
-            char count[8];
-            snprintf(count, sizeof(count), "%u", stats->count);
-            center(x - 6, chart_bottom - 21 - height, 40, &feeding_font_16, ink, count);
-            movement_date_t civil = movement_date_decode((uint32_t)day * MOVEMENT_DAY);
-            char date[6];
-            snprintf(date, sizeof(date), "%02d", civil.day);
-            if (active) {
-                block(s_screen, x + 1, 182, 26, 20, 6, highlight);
-            }
-            center(x, 181, 28, &feeding_font_16, active ? accent : muted, date);
-        }
-        small(19, 211, 202, ink, view->rows[0].value);
-        small(19, 230, 202, ink, view->rows[1].value);
-        small(19, 249, 202, muted, view->rows[2].value);
+    const feeding_trend_t *t = view->trend;
+    const feeding_series_t *a = &t->actual;
+    bool week = view->kind == FEED_UI_WEEK;
+    char range[48], count[24], amount[24], prior[48], delta[24] = "";
+    filter_title(view);
+    const char *left = t->volume ? "已确认" : "喂养次数";
+    if (week) {
+        int first = LV_MAX(view->week_end - 6, 0);
+        movement_date_t start = movement_date_decode((uint32_t)first * MOVEMENT_DAY);
+        movement_date_t end = movement_date_decode((uint32_t)view->week_last_day * MOVEMENT_DAY);
+        snprintf(range, sizeof(range), "%02d/%02d - %02d/%02d", start.month, start.day, end.month, end.day);
+        left = range;
+    } else if (!t->current) {
+        snprintf(range, sizeof(range), "%.10s", view->subtitle);
+        left = range;
     }
-    footer(view);
+    small(16, 43, 120, muted, left);
+    text_at(s_screen, 136, 43, 88, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT,
+            t->volume ? "喂养次数" : "已确认量");
+    snprintf(count, sizeof(count), "%u 次", a->count);
+    if (a->measured) {
+        snprintf(amount, sizeof(amount), "%u mL", a->ml);
+    } else {
+        snprintf(amount, sizeof(amount), "-- mL");
+    }
+    int split = t->volume ? 141 : 102;
+    const char *primary = t->volume ? amount : count;
+    const char *secondary = t->volume ? count : amount;
+    block(s_screen, split, 63, 1, 23, 0, grid);
+    const lv_font_t *large = &feeding_font_24;
+    const lv_font_t *normal = &feeding_font_16;
+    bool fit_left = label_width(primary, large) <= split - 20;
+    bool fit_right = label_width(secondary, large) <= 220 - split;
+    text_at(s_screen, 16, fit_left ? 60 : 65, split - 20, fit_left ? large : normal, ink,
+            LV_TEXT_ALIGN_LEFT, primary);
+    text_at(s_screen, split + 4, fit_right ? 60 : 65, 220 - split, fit_right ? large : normal, ink,
+            LV_TEXT_ALIGN_RIGHT, secondary);
+    if (t->comparable) {
+        const char *unit = t->volume ? "mL" : "次";
+        const char *when = week ? "前七日同期" : t->current ? "昨日此时" : "前一日";
+        snprintf(prior, sizeof(prior), "%s %u %s", when, t->previous.total, unit);
+        if (a->total) {
+            if (a->total == t->previous.total) {
+                snprintf(delta, sizeof(delta), "持平");
+            } else {
+                snprintf(delta, sizeof(delta), "%+d %s", (int)a->total - (int)t->previous.total, unit);
+            }
+        }
+        if (label_width(prior, normal) + label_width(delta, normal) > 202) {
+            snprintf(prior, sizeof(prior), "%s %u", when, t->previous.total);
+            if (label_width(prior, normal) + label_width(delta, normal) > 202) {
+                snprintf(prior, sizeof(prior), "同期 %u", t->previous.total);
+            }
+        }
+    } else {
+        snprintf(prior, sizeof(prior), "%s", week && a->days < 6 ? "七日记录不全" : "暂无同期数据");
+    }
+    int dw = label_width(delta, normal);
+    small(16, 89, 206 - dw, muted, prior);
+    if (dw) {
+        text_at(s_screen, 224 - dw, 89, dw, normal, accent, LV_TEXT_ALIGN_RIGHT, delta);
+    }
 }
 
-static void draw_hours(const feeding_view_t *view)
-{
-    title(view);
-    const feeding_hours_t *hours = &view->hours;
-    block(s_screen, 13, 83, 214, 146, 14, sheet);
-    small(24, 91, 86, muted, "当日记录");
-    char total[24];
-    snprintf(total, sizeof(total), "%u 次", hours->total);
-    text_at(s_screen, 24, 110, 88, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, total);
-    bool unique_peak = hours->peak_slots == 1;
-    if (hours->total) {
-        char peak_count[24], peak_time[16];
-        snprintf(peak_count, sizeof(peak_count), "%s %u 次", unique_peak ? "峰值" : "最高", hours->peak);
-        text_at(s_screen, 114, 91, 100, &feeding_font_16, muted, LV_TEXT_ALIGN_RIGHT, peak_count);
-        snprintf(peak_time, sizeof(peak_time), "%02u:00", hours->peak_hour);
-        text_at(s_screen, 114, unique_peak ? 110 : 116, 100, unique_peak ? &feeding_font_24 : &feeding_font_16,
-                accent, LV_TEXT_ALIGN_RIGHT, unique_peak ? peak_time : "无明显峰值");
-    } else {
-        center(19, 159, 202, &feeding_font_16, muted, "当日暂无记录");
-    }
-    enum { chart_bottom = 200, bar_start = 24, step = 8 };
-    block(s_screen, bar_start, chart_bottom, 24 * step, 1, 0, grid);
-    for (unsigned hour = 0; hour < MOVEMENT_HOURS_PER_DAY; ++hour) {
-        int x = bar_start + (int)hour * step;
-        unsigned count = hours->counts[hour];
-        if (count) {
-            int height = 3 + 58 * count / hours->peak;
-            block(s_screen, x, chart_bottom - height, 6, height, 2,
-                  unique_peak && hour == hours->peak_hour ? gold : bar);
-        }
-        if (hour % 6 == 0 || hour == MOVEMENT_HOURS_PER_DAY - 1) {
-            char tick[8];
-            snprintf(tick, sizeof(tick), "%02u", hour);
-            center(x - 8, 205, 22, &lv_font_montserrat_12, muted, tick);
-        }
-    }
+// LVGL retains the point arrays until the chart is destroyed. The screen
+// is cleaned before these arrays are reused, under the same LVGL lock.
+enum { PLOT_TOP = 130, BAR_BASE = 215 };
+static int s_plot_base;
+static lv_point_precise_t s_steps[2][FEED_TREND_SAMPLES * 2 + 2];
 
-    if (hours->total) {
-        char first[12], last[12], times[48];
-        feeding_ui_time(first, sizeof(first), hours->first, false);
-        feeding_ui_time(last, sizeof(last), hours->last, false);
-        snprintf(times, sizeof(times), "首次 %s   末次 %s", first, last);
-        small(18, 241, 204, ink, times);
+static int trend_y(unsigned value, unsigned maximum)
+{
+    return s_plot_base - (int)(value * (s_plot_base - PLOT_TOP) / maximum);
+}
+
+static void draw_steps(const feeding_trend_t *t, bool previous, int x, int width, int stop, unsigned maximum)
+{
+    const feeding_series_t *series = previous ? &t->previous : &t->actual;
+    if (!series->total) {
+        return;
+    }
+    lv_point_precise_t *points = s_steps[previous];
+    unsigned n = 0, total = 0;
+    int y = s_plot_base;
+    points[n++] = (lv_point_precise_t){x, y};
+    for (unsigned i = 0; i < t->samples; ++i) {
+        if (!series->increments[i]) {
+            continue;
+        }
+        int px = x + (int)((2 * i + 1) * width / (2 * t->samples));
+        px = LV_MIN(px, stop);
+        points[n++] = (lv_point_precise_t){px, y};
+        total += series->increments[i];
+        y = trend_y(total, maximum);
+        points[n++] = (lv_point_precise_t){px, y};
+    }
+    points[n++] = (lv_point_precise_t){stop, y};
+    lv_obj_t *line = lv_line_create(s_screen);
+    lv_obj_remove_style_all(line);
+    lv_obj_set_pos(line, 0, 0);
+    lv_obj_set_size(line, 240, 182);
+    uint32_t color = previous ? (s_palette == &dark_palette ? 0x958985 : 0xb5acaa) : 0xf4b400;
+    lv_obj_set_style_line_color(line, lv_color_hex(color), 0);
+    lv_obj_set_style_line_width(line, 2, 0);
+    lv_line_set_points(line, points, n);
+}
+
+static void plot_label(int x, int y, int w, const char *value, uint32_t color)
+{
+    block(s_screen, x - 1, y, w + 2, 14, 2, sheet);
+    center(x, y, w, &lv_font_montserrat_12, color, value);
+}
+
+static void plot_points(const feeding_trend_t *t, int x, int end, int stop, unsigned maximum, unsigned projection)
+{
+    const lv_font_t *font = &lv_font_montserrat_12;
+    unsigned current = t->actual.total;
+    int y = trend_y(current, maximum);
+    char value[16];
+    int right = 223;
+    if (maximum > current) {
+        bool predicted = projection > (t->comparable ? t->previous.total : 0);
+        snprintf(value, sizeof(value), "%s%u", predicted ? "~" : "", maximum);
+        int w = label_width(value, font);
+        right = LV_MAX(17, (predicted ? end : stop) - w);
+        plot_label(right, PLOT_TOP - 16, w, value, predicted ? accent : muted);
+        right -= 4;
+    }
+    snprintf(value, sizeof(value), "%u", current);
+    int w = label_width(value, font);
+    int left = LV_CLAMP(17, stop - w / 2, 223 - w);
+    int top = y - 18;
+    if (left + w > right && top < 130) {
+        if (right >= w + 17) {
+            left = right - w;
+        } else {
+            top = 131;
+        }
+    }
+    if (current) {
+        plot_label(left, top, w, value, accent);
+        block(s_screen, stop - 3, y - 3, 7, 7, 4, 0xd89300);
+    }
+    int low_y = s_plot_base - 16;
+    if (current && left < x + 12 && top > low_y - 14) {
+        low_y = top - 15;
+    }
+    plot_label(x - 4, low_y, 10, "0", muted);
+}
+
+static void trend_plot(const feeding_view_t *view)
+{
+    const feeding_trend_t *t = view->trend;
+    bool week = view->kind == FEED_UI_WEEK;
+    int width = week ? 196 : 192;
+    int x = (240 - width) / 2;
+    int end = x + width;
+    int stop = x + (int)(t->elapsed * width / t->duration);
+    unsigned projection = (t->lower + t->upper + 1) / 2;
+    unsigned maximum = LV_MAX(t->actual.total, projection);
+    if (t->comparable) {
+        maximum = LV_MAX(maximum, t->previous.total);
+    }
+    // Consecutive two-digit hourly counts need staggered labels. Reclaim
+    // space from the curve only when the numbers actually overlap.
+    int step = width / (int)t->bins;
+    int edges[4] = {0};
+    unsigned lanes[24] = {0}, highest_lane = 0, peak = 1;
+    for (unsigned i = 0; i < t->bins; ++i) {
+        if (!t->bars[i]) {
+            continue;
+        }
+        char label[16];
+        snprintf(label, sizeof(label), "%u", t->bars[i]);
+        int lw = label_width(label, &lv_font_montserrat_12);
+        int cx = x + i * step + step / 2;
+        int lx = LV_CLAMP(13, cx - lw / 2, 227 - lw);
+        while (lanes[i] < 3 && lx < edges[lanes[i]]) {
+            ++lanes[i];
+        }
+        edges[lanes[i]] = lx + lw;
+        highest_lane = LV_MAX(highest_lane, lanes[i]);
+        peak = LV_MAX(peak, t->bars[i]);
+    }
+    s_plot_base = 178 - 12 * highest_lane;
+    block(s_screen, 11, 111, 218, 128, 12, sheet);
+    block(s_screen, x, s_plot_base, width, 1, 0, grid);
+    if (maximum) {
+        if (t->comparable) {
+            draw_steps(t, true, x, width, stop, maximum);
+        }
+        draw_steps(t, false, x, width, stop, maximum);
+        if (t->estimate == FEED_EST_READY && end > stop) {
+            int y = trend_y(t->actual.total, maximum);
+            int rise = y - trend_y(projection, maximum);
+            for (int dx = 3; dx < end - stop; dx += 8) {
+                int py = y - rise * dx / (end - stop);
+                block(s_screen, stop + dx, py - 1, LV_MIN(4, end - stop - dx), 2, 1, 0xd89300);
+            }
+        }
+        plot_points(t, x, end, stop, maximum, projection);
+    } else {
+        center(16, 138, 208, &feeding_font_16, muted, t->actual.count ? "暂无已确认奶量" : "暂无记录");
+    }
+    block(s_screen, x, BAR_BASE, width, 1, 0, grid);
+    for (unsigned i = 0; i < t->bins; ++i) {
+        int cx = x + i * step + step / 2;
+        bool active = week && i == view->focus && !view->filter_focus;
+        char label[16];
+        if (t->bars[i]) {
+            int h = 2 + 14 * t->bars[i] / peak;
+            int w = week ? 12 : 4;
+            block(s_screen, cx - w / 2, BAR_BASE - h, w, h, 2, active ? 0xf1b300 : bar);
+            snprintf(label, sizeof(label), "%u", t->bars[i]);
+            int lw = label_width(label, &lv_font_montserrat_12);
+            int lx = LV_CLAMP(13, cx - lw / 2, 227 - lw);
+            int label_y = highest_lane ? BAR_BASE - 30 - 12 * (int)lanes[i] : BAR_BASE - h - 15;
+            center(lx, label_y, lw, &lv_font_montserrat_12, active ? accent : ink, label);
+        }
+        if (week) {
+            int day = view->week_end - 6 + (int)i;
+            if (day < 0 || day > view->week_last_day) {
+                continue;
+            }
+            if (active) {
+                block(s_screen, cx - 12, 217, 24, 19, 6, highlight);
+            }
+            snprintf(label, sizeof(label), "%02d", movement_date_decode((uint32_t)day * MOVEMENT_DAY).day);
+            center(cx - 13, 218, 26, &lv_font_montserrat_14, active ? ink : muted, label);
+        }
+    }
+    if (!week) {
+        for (int hour = 0; hour <= 24; hour += 6) {
+            char label[8];
+            snprintf(label, sizeof(label), "%02d", hour);
+            center(x + hour * step - 11, 218, 22, &lv_font_montserrat_14, muted, label);
+        }
+    }
+}
+
+static void draw_trend(const feeding_view_t *view)
+{
+    if (!view->trend) {
+        title(view);
+        footer(view);
+        return;
+    }
+    trend_header(view);
+    trend_plot(view);
+    const feeding_trend_t *t = view->trend;
+    const feeding_series_t *a = &t->actual;
+    bool week = view->kind == FEED_UI_WEEK;
+    char forecast[64], detail[64];
+    const char *unit = t->volume ? "mL" : "次";
+    switch (t->estimate) {
+    case FEED_EST_READY:
+        if (t->lower == t->upper) {
+            snprintf(forecast, sizeof(forecast), "预计 %u %s", t->lower, unit);
+        } else {
+            snprintf(forecast, sizeof(forecast), "预计 %u-%u %s", t->lower, t->upper, unit);
+        }
+        break;
+    case FEED_EST_GAPS: snprintf(forecast, sizeof(forecast), "记录不全，暂不预测"); break;
+    case FEED_EST_COUNTS_ONLY: snprintf(forecast, sizeof(forecast), "可切换次数查看预测"); break;
+    case FEED_EST_CHECK: snprintf(forecast, sizeof(forecast), "核对记录后再预测"); break;
+    case FEED_EST_SPARSE:
+        snprintf(forecast, sizeof(forecast), "预测样本 %u/%u 天", t->usable_days, FEED_TREND_MIN_DAYS);
+        break;
+    default:
+        if (a->pending_ml && (week || a->measured)) {
+            snprintf(forecast, sizeof(forecast), "待确认 %u mL", a->pending_ml);
+        } else if (week) {
+            snprintf(forecast, sizeof(forecast), "有记录 %u 天", a->days);
+        } else if (view->hours.total) {
+            char first[12], last[12];
+            feeding_ui_time(first, sizeof(first), view->hours.first, false);
+            feeding_ui_time(last, sizeof(last), view->hours.last, false);
+            snprintf(forecast, sizeof(forecast), "首次 %s  末次 %s", first, last);
+        } else {
+            snprintf(forecast, sizeof(forecast), "长按上下键切换日期");
+        }
+    }
+    if (week) {
+        const feeding_day_t *day = &view->week[view->focus];
+        unsigned date = movement_date_decode((view->week_end + view->focus - 6) * MOVEMENT_DAY).day;
+        if (day->confirmed_ml) {
+            snprintf(detail, sizeof(detail), "%02u日 %u次  %u mL", date, day->count, day->confirmed_ml);
+        } else {
+            snprintf(detail, sizeof(detail), "%02u日 %u次  %s", date, day->count,
+                     day->pending_ml ? "奶量待确认" : "暂无奶量");
+        }
+    } else if (t->current && a->pending_ml) {
+        snprintf(detail, sizeof(detail), "待确认 %u mL", a->pending_ml);
+    } else if (a->measured) {
+        snprintf(detail, sizeof(detail), "次均 %u mL · 已确认%u笔",
+                 (a->ml + a->measured / 2) / a->measured, a->measured);
+    } else if (a->pending_ml) {
+        snprintf(detail, sizeof(detail), "待确认 %u mL", a->pending_ml);
+    } else if (a->missing) {
+        snprintf(detail, sizeof(detail), "未填奶量 %u 笔", a->missing);
+    } else {
+        snprintf(detail, sizeof(detail), "下方为每小时次数");
+    }
+    if (label_width(forecast, &feeding_font_16) > 208 && t->estimate == FEED_EST_READY) {
+        snprintf(forecast, sizeof(forecast), "约 %u-%u", t->lower, t->upper);
+    }
+    if (!week && a->measured && label_width(detail, &feeding_font_16) > 208) {
+        snprintf(detail, sizeof(detail), "次均 %u mL · %u笔", (a->ml + a->measured / 2) / a->measured, a->measured);
+    }
+    small(16, 242, 208, ink, forecast);
+    if (!view->notice) {
+        small(16, 263, 208, muted, detail);
     }
     footer(view);
 }
@@ -899,8 +1164,8 @@ void feeding_ui_draw(const feeding_view_t *view)
         switch (view->kind) {
         case FEED_UI_HOME: build_home(home); break;
         case FEED_UI_LIST: draw_list(view); break;
-        case FEED_UI_WEEK: draw_week(view); break;
-        case FEED_UI_HOURS: draw_hours(view); break;
+        case FEED_UI_WEEK:
+        case FEED_UI_HOURS: draw_trend(view); break;
         case FEED_UI_REFERENCE: draw_reference(view); break;
         }
     }
