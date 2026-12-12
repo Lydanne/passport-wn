@@ -3419,6 +3419,7 @@ static void render(void)
         view.subtitle = "请低音量播放，远离宝宝";
         view.rows[NOISE_PLAY].name = s_noise_until ? "停止播放" : "开始播放";
         if (s_noise_until) {
+            view.noise_playing = true;
             snprintf(view.rows[NOISE_PLAY].value, sizeof(view.rows[0].value), "%02u:%02u",
                      s_noise_seconds / 60, s_noise_seconds % 60);
             view.subtitle_detail = "熄屏后继续播放";

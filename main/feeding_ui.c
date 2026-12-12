@@ -54,6 +54,11 @@ static struct {
     lv_obj_t *digits[2], *units[2], *divider;
 } s_records_home;
 static unsigned s_overlay_state;
+static struct {
+    lv_obj_t *values[2]; // Remaining time and volume while playing.
+    unsigned focus;
+    bool editing;
+} s_noise;
 
 const char *feeding_ui_type(unsigned type)
 {
@@ -579,7 +584,7 @@ static void draw_home(const feeding_view_t *view, home_layout_t layout)
     }
 }
 
-static void draw_list(const feeding_view_t *view)
+static void draw_list(const feeding_view_t *view, lv_obj_t **live_values)
 {
     title(view);
     enum { text_left = 23, text_right = 219, value_gap = 8 };
@@ -627,6 +632,9 @@ static void draw_list(const feeding_view_t *view)
             lv_obj_t *value = text_at(s_screen, value_x, text_y, text_right - value_x, &feeding_font_16,
                                       active ? accent : muted, LV_TEXT_ALIGN_RIGHT, entry->value);
             lv_obj_set_height(value, line_height);
+            if (live_values) {
+                live_values[index] = value;
+            }
         }
         lv_obj_set_height(small(x, text_y, name_width, ink, entry->name), line_height);
     }
@@ -1152,6 +1160,16 @@ void feeding_ui_draw(const feeding_view_t *view)
         s_palette = palette;
         lv_obj_set_style_bg_color(s_screen, lv_color_hex(paper), 0);
     }
+    // Only the two values change between ticks. Keep the rest of the list
+    // intact so the display doesn't compete with audio for a full frame.
+    bool live_noise = view->noise_playing && view->row_count == 2 &&
+                      !view->notice && !reminder_controls_active(view);
+    if (live_noise && !palette_changed && s_noise.values[0] && s_noise.values[1] &&
+        s_noise.focus == view->focus && s_noise.editing == view->editing) {
+        set_text(s_noise.values[0], view->rows[0].value);
+        set_text(s_noise.values[1], view->rows[1].value);
+        return;
+    }
     home_layout_t home = HOME_NONE;
     if (view->kind == FEED_UI_HOME) {
         if (!view->storage_ready || !view->clock_ready || (!view->has_latest && !view->due && !view->attention)) {
@@ -1161,13 +1179,20 @@ void feeding_ui_draw(const feeding_view_t *view)
         }
     }
     if (home == HOME_NONE || home != s_home_layout || palette_changed) {
+        memset(&s_noise, 0, sizeof(s_noise));
         lv_obj_clean(s_screen);
         s_overlay = NULL;
         s_overlay_state = 0;
         s_home_layout = home;
         switch (view->kind) {
         case FEED_UI_HOME: build_home(home); break;
-        case FEED_UI_LIST: draw_list(view); break;
+        case FEED_UI_LIST:
+            draw_list(view, live_noise ? s_noise.values : NULL);
+            if (live_noise) {
+                s_noise.focus = view->focus;
+                s_noise.editing = view->editing;
+            }
+            break;
         case FEED_UI_WEEK:
         case FEED_UI_HOURS: draw_trend(view); break;
         case FEED_UI_REFERENCE: draw_reference(view); break;

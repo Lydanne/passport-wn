@@ -11,6 +11,9 @@ static void discard_log(const char *tag, const char *format, ...)
 }
 #undef ESP_LOGW
 #define ESP_LOGW(tag, ...) discard_log(tag, __VA_ARGS__)
+static long long reported_gap;
+#undef ESP_LOGI
+#define ESP_LOGI(tag, format, gap) (reported_gap = (gap))
 
 #include "../main/feeding_sound.c"
 
@@ -22,6 +25,12 @@ static unsigned writes, opens, sleeps, retries, stop_at, fail_at;
 static uint8_t current_volume;
 static unsigned noise_blocks;
 static int noise_peak;
+
+int64_t esp_timer_get_time(void)
+{
+    // Simulate one 50 ms scheduling delay on top of the normal 15 ms refill.
+    return (int64_t)(writes + 1) * FRAMES * 1000000 / SAMPLE_RATE + (writes >= 60 ? 50000 : 0);
+}
 
 QueueHandle_t xQueueCreate(unsigned length, unsigned size)
 {
@@ -62,7 +71,8 @@ void vQueueDelete(QueueHandle_t queue) { assert(queue == &queued); }
 int xTaskCreate(void (*entry)(void *), const char *name, unsigned stack,
                 void *context, unsigned priority, void **handle)
 {
-    assert(name && stack && priority && !context && !handle);
+    assert(name && stack && !context && !handle);
+    assert(priority > 4); // The default LVGL port task runs at priority 4.
     run_sound_task = entry;
     return pdPASS;
 }
@@ -179,6 +189,7 @@ int main(void)
     assert(feeding_sound_noise(15, 1));
     play_until_idle();
     assert(writes == noise_blocks && noise_peak > 8000 && current_volume == 20 && !feeding_noise_failed());
+    assert(reported_gap == 65000);
     noise_blocks = 0;
     reset_playback();
     fail_at = 2;
@@ -190,6 +201,7 @@ int main(void)
     assert(feeding_sound_noise(15, 60));
     play_until_idle();
     assert(writes == 4 && !feeding_noise_failed());
+    assert(reported_gap == 15000);
     puts("White noise duration, amplitude, failure and cancellation: PASS");
     puts("Feeding reminder loop, cancellation, retry, mute, and record cues: PASS");
 }

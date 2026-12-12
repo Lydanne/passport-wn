@@ -52,7 +52,7 @@ typedef struct {
     feeding_alarm_state_t alarm;
     unsigned focus, row_count;
     unsigned page_number, page_count;
-    bool editing, hints_below;
+    bool editing, hints_below, noise_playing;
     feeding_ui_row_t rows[FEED_UI_MAX_ROWS];
     const feeding_trend_t *trend;
     const char *filter;

@@ -5,11 +5,15 @@
 
 #include "bsp_audio.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 
 enum {
+    // The LVGL port runs at 4. Refill DMA before redraws on the single-core
+    // C3, then block in the I2S write until another buffer becomes available.
+    SOUND_TASK_PRIORITY = 5,
     SAMPLE_RATE = 16000,
     FRAMES = 240,
     SAVE_FRAMES = 7 * FRAMES,
@@ -175,11 +179,12 @@ static esp_err_t play_noise(sound_request_t request)
 {
     int16_t pcm[FRAMES];
     uint32_t state = 0x91e10da5;
+    int64_t previous_write = 0, longest_gap = 0;
     const unsigned total = request.minutes * 60 * SAMPLE_RATE;
     // Bound playback by sample count even if the UI task stalls.
     for (unsigned base = 0; base < total; base += FRAMES) {
         if (request.token != atomic_load(&s_token)) {
-            return ESP_OK;
+            break;
         }
         uint8_t volume = atomic_load(&s_noise_volume);
         if (volume != request.volume) {
@@ -195,11 +200,18 @@ static esp_err_t play_noise(sound_request_t request)
             unsigned edge = pos < total / 2 ? pos : total - 1 - pos;
             pcm[i] = edge < SAMPLE_RATE ? sample * (int)edge / SAMPLE_RATE : sample;
         }
+        // Include blocking and scheduling time. Never log in the refill loop.
+        int64_t now = esp_timer_get_time();
+        if (previous_write && now - previous_write > longest_gap) {
+            longest_gap = now - previous_write;
+        }
+        previous_write = now;
         esp_err_t error = bsp_audio_write(pcm, sizeof(pcm));
         if (error != ESP_OK) {
             return error;
         }
     }
+    ESP_LOGI(TAG, "White noise max PCM write interval: %lld us", (long long)longest_gap);
     return ESP_OK;
 }
 
@@ -273,7 +285,7 @@ bool feeding_sound_init(void)
     if (!s_queue) {
         return false;
     }
-    if (xTaskCreate(sound_task, "feeding_sound", 4096, NULL, 3, NULL) != pdPASS) {
+    if (xTaskCreate(sound_task, "feeding_sound", 4096, NULL, SOUND_TASK_PRIORITY, NULL) != pdPASS) {
         vQueueDelete(s_queue);
         s_queue = NULL;
         return false;
