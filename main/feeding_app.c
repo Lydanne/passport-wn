@@ -32,7 +32,7 @@ typedef enum {
     PAGE_HOME, PAGE_MENU, PAGE_NOISE, PAGE_WEEK, PAGE_TODAY, PAGE_HISTORY, PAGE_RECORD, PAGE_RETRY,
     PAGE_SETTINGS, PAGE_SETTINGS_GROUP, PAGE_CLOCK, PAGE_FIRST, PAGE_RECORD_TIME, PAGE_UNDO,
     PAGE_REFERENCE, PAGE_PREPARATION, PAGE_TRANSFER, PAGE_HOURS,
-    PAGE_BIRTH, PAGE_BIRTH_GUIDE, PAGE_BIRTH_CONFIRM, PAGE_CLEAR_RECORDS, PAGE_EDIT_EXIT,
+    PAGE_BIRTH, PAGE_BIRTH_GUIDE, PAGE_BIRTH_CONFIRM, PAGE_CLEAR_RECORDS, PAGE_EDIT_EXIT, PAGE_SCHEDULE,
 } page_t;
 
 enum {
@@ -40,11 +40,14 @@ enum {
 };
 typedef enum {
     SETTINGS_FEEDING, SETTINGS_REMINDER, SETTINGS_DEVICE, SETTINGS_GROUP_COUNT,
+    SETTINGS_PROFILE = SETTINGS_GROUP_COUNT, SETTINGS_KEYS, SETTINGS_PREFILL,
 } settings_group_t;
 
 enum {
-    SET_BIRTH, SET_PATTERN, SET_UP_RECORD, SET_CENTER_RECORD, SET_DOWN_RECORD,
-    SET_FORMULA, SET_AMOUNT_MODE, SET_DEFAULT_ML, SET_SPECIAL, SET_PREPARATION,
+    SET_BIRTH, SET_PROFILE, SET_KEYS, SET_PREFILL, SET_PREPARATION,
+    SET_PATTERN, SET_FORMULA, SET_DEFAULT_TYPE, SET_SPECIAL,
+    SET_UP_RECORD, SET_CENTER_RECORD, SET_DOWN_RECORD, SET_RECOMMEND,
+    SET_EXPRESSED, SET_POWDER, SET_LIQUID, SET_EXPRESSED_ML, SET_POWDER_ML, SET_LIQUID_ML,
     SET_ENABLED, SET_FIRST, SET_INTERVAL_MODE, SET_ACTIVE_INTERVAL, SET_FALLBACK, SET_INTERVAL, SET_VOLUME,
     SET_CLOCK, SET_THEME, SET_POWER_SAVE, SET_BRIGHTNESS, SET_SCREEN_TIMEOUT,
     SET_RECORD_SOUND, SET_RECORD_GUARD, SET_CLEAR_RECORDS, SET_SAVE,
@@ -57,6 +60,7 @@ enum { CLOCK_AUTO, CLOCK_YEAR, CLOCK_SAVE = CLOCK_YEAR + DATE_SAVE, CLOCK_ITEMS 
 enum { BIRTH_GUIDE_EDIT, BIRTH_GUIDE_LATER, BIRTH_GUIDE_ITEMS };
 enum { BIRTH_CONFIRM_EDIT, BIRTH_CONFIRM_SAVE, BIRTH_CONFIRM_ITEMS };
 enum { CLEAR_CANCEL, CLEAR_CONFIRM, CLEAR_ITEMS };
+enum { SCHEDULE_CURRENT, SCHEDULE_NEXT, SCHEDULE_BACK, SCHEDULE_SAVE, SCHEDULE_ITEMS };
 enum { EDIT_EXIT_CONTINUE, EDIT_EXIT_SAVE, EDIT_EXIT_DISCARD, EDIT_EXIT_ITEMS };
 
 typedef struct {
@@ -106,8 +110,14 @@ static bool s_record_confirm_values, s_birth_from_guide;
 static uint32_t s_initial_minute;
 static bool s_date_clear, s_preparation_clear;
 static unsigned s_focus, s_history_focus, s_clock_back_focus;
-static unsigned s_default_ml_draft;
-static bool s_use_fixed_ml;
+static feeding_preferences_t s_prefs;
+static uint16_t s_fixed_draft[FEED_PREFILL_COUNT];
+enum { FIXED_UNSET = FEEDING_MAX_ML + 1 }; // Draft only. Never written to flash.
+static struct {
+    page_position_t destination;
+    unsigned focus;
+    bool fallback;
+} s_schedule;
 static settings_group_t s_settings_group;
 static int s_history_day, s_week_day, s_hours_day;
 static page_t s_page, s_clock_back, s_history_back;
@@ -980,10 +990,14 @@ static void record_now(feeding_type_t selected, int64_t input_at, int64_t now)
         return;
     }
     feeding_age_t age = feeding_birth_age(s_data.birth, true, stamp);
-    feeding_type_t usual = feeding_record_type(&s_data.settings);
-    feeding_type_t type = selected == FEED_TYPE_UNKNOWN ? usual : selected;
-    unsigned ml = type == usual && type != FEED_TYPE_NURSING ? feeding_record_default_ml(&s_data.settings, age) : 0;
-    bool default_type = selected == FEED_TYPE_UNKNOWN && type != FEED_TYPE_UNKNOWN;
+    feeding_type_t type = feeding_resolve_type(&s_data.settings, &s_data.prefs, selected);
+    if (type == FEED_TYPE_UNKNOWN) {
+        s_alarm_prompt = FEED_ALARM_PROMPT_NONE;
+        notify("请先设置喂养方式", now);
+        return;
+    }
+    unsigned ml = feeding_prefill_ml(&s_data.settings, &s_data.prefs, type, age);
+    bool default_type = selected == FEED_TYPE_UNKNOWN;
     feeding_record_t *draft = s_alarm_prompt == FEED_ALARM_PROMPT_NONE ? &s_new_record : &s_alarm_record;
     *draft = (feeding_record_t){
         .stamp = stamp,
@@ -1041,14 +1055,16 @@ static void menu_action(int64_t now)
 
 static void open_settings_group(settings_group_t group)
 {
-    static const unsigned first[] = {SET_BIRTH, SET_ENABLED, SET_CLOCK};
+    static const unsigned first[] = {SET_BIRTH, SET_ENABLED, SET_CLOCK, SET_PATTERN, SET_UP_RECORD, SET_EXPRESSED};
     s_settings_group = group;
     s_settings = s_data.settings;
     s_display_settings = s_data.display;
     s_record_keys = s_data.record_keys;
     s_birth = s_data.birth;
-    s_use_fixed_ml = s_settings.default_ml != 0;
-    s_default_ml_draft = s_settings.default_ml;
+    s_prefs = s_data.prefs;
+    for (unsigned i = 0; i < FEED_PREFILL_COUNT; ++i) {
+        s_fixed_draft[i] = s_prefs.ml[i] == FEED_PREFILL_AGE ? 0 : s_prefs.ml[i];
+    }
     s_record_silent = s_data.record_silent;
     s_record_guard_disabled = s_data.record_guard_disabled;
     go(PAGE_SETTINGS_GROUP, first[group]);
@@ -1059,7 +1075,12 @@ static bool setting_visible(unsigned field)
     bool automatic = s_birth.interval_mode == FEED_INTERVAL_AUTO_FORMULA;
     switch (field) {
     case SET_FORMULA: return s_settings.pattern == FEED_PATTERN_FORMULA || s_settings.pattern == FEED_PATTERN_MIXED;
-    case SET_DEFAULT_ML: return s_use_fixed_ml;
+    case SET_EXPRESSED_ML:
+    case SET_POWDER_ML:
+    case SET_LIQUID_ML: {
+        unsigned ml = s_prefs.ml[field - SET_EXPRESSED_ML];
+        return ml && ml != FEED_PREFILL_AGE;
+    }
     case SET_PREPARATION: return feeding_uses_powder(&s_settings) && !s_settings.special;
     case SET_FIRST: return s_settings.enabled && !s_data.count;
     case SET_INTERVAL_MODE:
@@ -1075,9 +1096,11 @@ static bool setting_visible(unsigned field)
 
 static unsigned settings_fields(unsigned fields[SET_ITEMS])
 {
-    static const unsigned feeding[] = {
-        SET_BIRTH, SET_PATTERN, SET_UP_RECORD, SET_CENTER_RECORD, SET_DOWN_RECORD,
-        SET_FORMULA, SET_AMOUNT_MODE, SET_DEFAULT_ML, SET_SPECIAL, SET_PREPARATION,
+    static const unsigned feeding[] = {SET_BIRTH, SET_PROFILE, SET_KEYS, SET_PREFILL, SET_PREPARATION};
+    static const unsigned profile[] = {SET_PATTERN, SET_FORMULA, SET_DEFAULT_TYPE, SET_SPECIAL};
+    static const unsigned keys[] = {SET_UP_RECORD, SET_CENTER_RECORD, SET_DOWN_RECORD, SET_RECOMMEND};
+    static const unsigned prefill[] = {
+        SET_EXPRESSED, SET_EXPRESSED_ML, SET_POWDER, SET_POWDER_ML, SET_LIQUID, SET_LIQUID_ML,
     };
     static const unsigned reminder[] = {
         SET_ENABLED, SET_INTERVAL_MODE, SET_ACTIVE_INTERVAL, SET_FALLBACK, SET_INTERVAL, SET_FIRST, SET_VOLUME,
@@ -1093,6 +1116,9 @@ static unsigned settings_fields(unsigned fields[SET_ITEMS])
         {feeding, sizeof(feeding) / sizeof(*feeding)},
         {reminder, sizeof(reminder) / sizeof(*reminder)},
         {device, sizeof(device) / sizeof(*device)},
+        {profile, sizeof(profile) / sizeof(*profile)},
+        {keys, sizeof(keys) / sizeof(*keys)},
+        {prefill, sizeof(prefill) / sizeof(*prefill)},
     };
     unsigned count = 0;
     for (unsigned i = 0; i < groups[s_settings_group].count; ++i) {
@@ -1101,7 +1127,9 @@ static unsigned settings_fields(unsigned fields[SET_ITEMS])
             fields[count++] = field;
         }
     }
-    fields[count++] = SET_SAVE;
+    if (s_settings_group != SETTINGS_FEEDING) {
+        fields[count++] = SET_SAVE;
+    }
     return count;
 }
 
@@ -1120,7 +1148,7 @@ static bool settings_changed(void)
     return memcmp(&s_settings, &s_data.settings, sizeof(s_settings)) != 0 ||
            memcmp(&s_display_settings, &s_data.display, sizeof(s_display_settings)) != 0 ||
            s_record_keys != s_data.record_keys ||
-           s_use_fixed_ml != (s_data.settings.default_ml != 0) ||
+           memcmp(&s_prefs, &s_data.prefs, sizeof(s_prefs)) != 0 ||
            memcmp(&s_birth, &s_data.birth, sizeof(s_birth)) != 0 ||
            s_record_silent != !!s_data.record_silent ||
            s_record_guard_disabled != !!s_data.record_guard_disabled;
@@ -1155,6 +1183,9 @@ static unsigned settings_parent_field(page_t editor)
 static page_position_t editor_parent(page_t editor)
 {
     if (editor == PAGE_SETTINGS_GROUP) {
+        if (s_settings_group >= SETTINGS_PROFILE) {
+            return (page_position_t){PAGE_SETTINGS_GROUP, SET_PROFILE + s_settings_group - SETTINGS_PROFILE};
+        }
         return (page_position_t){PAGE_SETTINGS, s_settings_group};
     }
     if (editor == PAGE_BIRTH && s_birth_from_guide) {
@@ -1237,6 +1268,9 @@ static bool confirm_parent_exit(page_t editor)
 
 static void finish_editor(page_t editor, page_position_t destination)
 {
+    if (editor == PAGE_SETTINGS_GROUP && destination.page == PAGE_SETTINGS_GROUP) {
+        open_settings_group(SETTINGS_FEEDING);
+    }
     if (destination.page == PAGE_HOME && confirm_parent_exit(editor)) {
         return;
     }
@@ -1247,27 +1281,79 @@ static void finish_editor(page_t editor, page_position_t destination)
     go(destination.page, destination.focus);
 }
 
+static bool reminder_rule_changed(void)
+{
+    return s_settings.enabled != s_data.settings.enabled ||
+           s_birth.interval_mode != s_data.birth.interval_mode ||
+           s_settings.interval_min != s_data.settings.interval_min ||
+           s_settings.use_fixed_fallback != s_data.settings.use_fixed_fallback;
+}
+
+static bool schedule_changes(uint32_t now)
+{
+    if (!s_settings.enabled || s_birth.interval_mode != FEED_INTERVAL_AUTO_FORMULA) {
+        return false;
+    }
+    return feeding_interval_minutes(&s_settings, s_birth, true, now) !=
+           feeding_interval_minutes(&s_data.settings, s_data.birth, true, now);
+}
+
 static void save_settings(page_position_t destination, int64_t at)
 {
     if (!settings_changed()) {
         finish_editor(PAGE_SETTINGS_GROUP, destination);
         return;
     }
-    if (s_use_fixed_ml && !s_settings.default_ml) {
-        go(PAGE_SETTINGS_GROUP, SET_DEFAULT_ML);
-        notify("请填写固定奶量", at);
-        return;
+    for (unsigned i = 0; i < FEED_PREFILL_COUNT; ++i) {
+        if (s_prefs.ml[i] == FIXED_UNSET) {
+            go(PAGE_SETTINGS_GROUP, SET_EXPRESSED_ML + i);
+            notify("请填写固定奶量", at);
+            return;
+        }
     }
-    uint32_t now;
+    uint32_t now = 0;
+    bool valid = clock_at(at, &now);
+    if (s_settings_group == SETTINGS_KEYS && !feeding_resolve_type(&s_settings, &s_prefs, FEED_TYPE_UNKNOWN)) {
+        for (unsigned i = 0; i < FEED_KEY_COUNT; ++i) {
+            if (feeding_key_type(s_record_keys, i) == FEED_TYPE_UNKNOWN) {
+                go(PAGE_SETTINGS_GROUP, SET_UP_RECORD + i);
+                notify("请先设置喂养方式", at);
+                return;
+            }
+        }
+    }
+    if (s_settings_group == SETTINGS_PROFILE) {
+        if (!s_settings.pattern || (setting_visible(SET_FORMULA) && !s_settings.formula_type)) {
+            go(PAGE_SETTINGS_GROUP, !s_settings.pattern ? SET_PATTERN : SET_FORMULA);
+            notify("请选择喂养方式和产品", at);
+            return;
+        }
+        if (valid && schedule_changes(now) && s_page != PAGE_SCHEDULE) {
+            s_schedule.destination = destination;
+            s_schedule.focus = s_page == PAGE_EDIT_EXIT ? s_editor_exit.editor.focus : s_focus;
+            s_schedule.fallback = s_settings.use_fixed_fallback;
+            go(PAGE_SCHEDULE, SCHEDULE_BACK);
+            return;
+        }
+    }
     if (s_settings.enabled && !s_data.count && s_settings.first_at &&
         (s_settings.first_at != s_data.settings.first_at || !s_data.settings.enabled) &&
-        (!clock_at(at, &now) || s_settings.first_at <= now)) {
+        (!valid || s_settings.first_at <= now)) {
         go(PAGE_SETTINGS_GROUP, SET_FIRST);
         notify("提醒时间须晚于现在", at);
         return;
     }
     s_write = s_data;
     s_write.settings = s_settings;
+    s_write.prefs = s_prefs;
+    if (s_settings_group == SETTINGS_PROFILE) {
+        if (s_page == PAGE_SCHEDULE && !feeding_interval_minutes(&s_settings, s_birth, true, now)) {
+            s_write.settings.use_fixed_fallback = s_schedule.fallback;
+        }
+        feeding_retain_schedule(&s_write, &s_data, valid ? now : UINT32_MAX);
+    } else if (s_settings_group == SETTINGS_REMINDER && reminder_rule_changed()) {
+        s_write.retained = (feeding_schedule_t){0};
+    }
     s_write.display = s_display_settings;
     s_write.record_keys = s_record_keys;
     s_write.birth = s_birth;
@@ -1313,8 +1399,23 @@ static void adjust_settings(int direction, int step)
     case SET_VOLUME:
         s_settings.volume = adjust(s_settings.volume, 5 * step, 0, 100);
         break;
-    case SET_PATTERN:
-        s_settings.pattern = wrap(s_settings.pattern, direction, 0, FEED_PATTERN_COUNT - 1);
+    case SET_PATTERN: {
+        unsigned milk = s_prefs.milk_type == FEED_TYPE_EXPRESSED ? FEED_PATTERN_EXPRESSED : FEED_PATTERN_NURSING;
+        unsigned patterns[] = {milk, FEED_PATTERN_FORMULA, FEED_PATTERN_MIXED};
+        int index = s_settings.pattern == FEED_PATTERN_FORMULA ? 1 : s_settings.pattern == FEED_PATTERN_MIXED ? 2 : 0;
+        s_settings.pattern = patterns[s_settings.pattern ? wrap(index, direction, 0, 2) : 0];
+        if (setting_visible(SET_FORMULA) && !s_settings.formula_type) {
+            s_settings.formula_type = FEED_TYPE_POWDER;
+        }
+        break;
+    }
+    case SET_DEFAULT_TYPE:
+        if (s_settings.pattern == FEED_PATTERN_MIXED) {
+            s_prefs.mixed_type = wrap(s_prefs.mixed_type, direction, FEED_TYPE_NURSING, FEED_TYPE_MIXED);
+        } else if (s_settings.pattern == FEED_PATTERN_NURSING || s_settings.pattern == FEED_PATTERN_EXPRESSED) {
+            s_settings.pattern = s_settings.pattern == FEED_PATTERN_NURSING ? FEED_PATTERN_EXPRESSED : FEED_PATTERN_NURSING;
+            s_prefs.milk_type = feeding_record_type(&s_settings);
+        }
         break;
     case SET_UP_RECORD:
     case SET_CENTER_RECORD:
@@ -1324,25 +1425,35 @@ static void adjust_settings(int direction, int step)
         s_record_keys = feeding_key_set(s_record_keys, key, wrap(type, direction, FEED_TYPE_UNKNOWN, FEED_TYPE_COUNT - 1));
         break;
     }
-    case SET_FORMULA: {
-        static const uint8_t types[] = {FEED_TYPE_UNKNOWN, FEED_TYPE_POWDER, FEED_TYPE_LIQUID};
-        int selected = s_settings.formula_type == FEED_TYPE_UNKNOWN ? 0
-                        : 1 + s_settings.formula_type - FEED_TYPE_POWDER;
-        s_settings.formula_type = types[wrap(selected, direction, 0, 2)];
+    case SET_FORMULA:
+        s_settings.formula_type = s_settings.formula_type == FEED_TYPE_POWDER ? FEED_TYPE_LIQUID : FEED_TYPE_POWDER;
+        break;
+    case SET_EXPRESSED_ML:
+    case SET_POWDER_ML:
+    case SET_LIQUID_ML: {
+        unsigned i = s_focus - SET_EXPRESSED_ML;
+        s_fixed_draft[i] = adjust(s_fixed_draft[i], step, 1, FEEDING_MAX_ML);
+        s_prefs.ml[i] = s_fixed_draft[i];
         break;
     }
-    case SET_DEFAULT_ML:
-        s_default_ml_draft = adjust(s_default_ml_draft, step, 0, FEEDING_MAX_ML);
-        s_settings.default_ml = s_default_ml_draft;
-        break;
-    case SET_AMOUNT_MODE:
-        s_use_fixed_ml = !s_use_fixed_ml;
-        if (s_use_fixed_ml && !s_default_ml_draft) {
-            s_default_ml_draft = feeding_record_default_ml(
-                &s_settings, feeding_birth_age(s_birth, s_clock_ready, s_now));
+    case SET_EXPRESSED:
+    case SET_POWDER:
+    case SET_LIQUID: {
+        unsigned i = s_focus - SET_EXPRESSED;
+        uint16_t ml = s_prefs.ml[i];
+        if (!ml && i) {
+            s_prefs.ml[i] = FEED_PREFILL_AGE;
+        } else if (ml && ml != FEED_PREFILL_AGE) {
+            s_prefs.ml[i] = 0;
+        } else {
+            if (!s_fixed_draft[i]) {
+                s_fixed_draft[i] = feeding_prefill_ml(&s_settings, &s_prefs, FEED_TYPE_EXPRESSED + i,
+                                                       feeding_birth_age(s_birth, s_clock_ready, s_now));
+            }
+            s_prefs.ml[i] = s_fixed_draft[i] ? s_fixed_draft[i] : FIXED_UNSET;
         }
-        s_settings.default_ml = s_use_fixed_ml ? s_default_ml_draft : 0;
         break;
+    }
     case SET_SPECIAL: s_settings.special ^= 1; break;
     case SET_THEME: s_settings.dark ^= 1; break;
     case SET_POWER_SAVE: s_display_settings.power_save ^= 1; break;
@@ -1389,6 +1500,7 @@ static void save_birth(page_position_t destination, int64_t at)
             s_write.birth_guide_done = 1;
         }
         feeding_apply_birth_defaults(&s_write.settings, s_write.birth.birth_day);
+        feeding_retain_schedule(&s_write, &s_data, clock_at(at, &current) ? current : UINT32_MAX);
         if (!persist()) {
             notify("保存失败，可重试", at);
             return;
@@ -1534,6 +1646,7 @@ static unsigned rows_on_page(void)
     case PAGE_MENU: return MENU_ITEMS;
     case PAGE_NOISE: return s_noise_until ? NOISE_TIMER : NOISE_ITEMS;
     case PAGE_SETTINGS: return SETTINGS_GROUP_COUNT;
+    case PAGE_SCHEDULE: return SCHEDULE_ITEMS;
     case PAGE_EDIT_EXIT: return EDIT_EXIT_ITEMS;
     case PAGE_CLEAR_RECORDS: return CLEAR_ITEMS;
     case PAGE_CLOCK: return CLOCK_ITEMS;
@@ -1586,6 +1699,7 @@ static void back(int64_t now)
         break;
     case PAGE_RECORD: leave_record_editor((page_position_t){PAGE_HISTORY, 0}); break;
     case PAGE_SETTINGS: go(PAGE_MENU, MENU_SETTINGS); break;
+    case PAGE_SCHEDULE: go(PAGE_SETTINGS_GROUP, s_schedule.focus); break;
     case PAGE_EDIT_EXIT: resume_editor(); break;
     case PAGE_BIRTH_GUIDE: skip_birth_guide(false, now); break;
     case PAGE_BIRTH_CONFIRM: go(PAGE_BIRTH, DATE_SAVE); break;
@@ -1611,6 +1725,9 @@ static void return_home(int64_t now)
         return;
     }
     const page_position_t home = {PAGE_HOME, 0};
+    if (s_page == PAGE_SCHEDULE) {
+        go(PAGE_SETTINGS_GROUP, s_schedule.focus);
+    }
     if (s_page == PAGE_BIRTH_CONFIRM) {
         go(PAGE_BIRTH, DATE_SAVE);
     }
@@ -1719,7 +1836,7 @@ static bool repeat_field(void)
 {
     return s_editing && ((s_page == PAGE_RECORD && s_focus == RECORD_AMOUNT) ||
                         (s_page == PAGE_SETTINGS_GROUP &&
-                         (s_focus == SET_INTERVAL || s_focus == SET_DEFAULT_ML || s_focus == SET_BRIGHTNESS)) ||
+                         (s_focus == SET_INTERVAL || (s_focus >= SET_EXPRESSED_ML && s_focus <= SET_LIQUID_ML) || s_focus == SET_BRIGHTNESS)) ||
                         (s_page == PAGE_PREPARATION && s_focus == PREP_WATER));
 }
 
@@ -1741,6 +1858,15 @@ static void choose_field(int64_t now)
         return;
     case PAGE_MENU:
         menu_action(now);
+        return;
+    case PAGE_SCHEDULE:
+        if (s_focus == SCHEDULE_SAVE) {
+            save_settings(s_schedule.destination, now);
+        } else if (s_focus == SCHEDULE_NEXT && !feeding_interval_minutes(&s_settings, s_birth, s_clock_ready, s_now)) {
+            s_schedule.fallback = !s_schedule.fallback;
+        } else if (s_focus == SCHEDULE_BACK) {
+            back(now);
+        }
         return;
     case PAGE_EDIT_EXIT:
         if (s_focus == EDIT_EXIT_SAVE) {
@@ -1795,6 +1921,19 @@ static void choose_field(int64_t now)
         }
         return;
     case PAGE_SETTINGS_GROUP:
+        if (s_focus >= SET_PROFILE && s_focus <= SET_PREFILL) {
+            open_settings_group(SETTINGS_PROFILE + s_focus - SET_PROFILE);
+            return;
+        }
+        if (s_focus == SET_RECOMMEND) {
+            s_record_keys = feeding_recommended_keys(&s_settings);
+            notify(settings_changed() ? "已选择，保存后生效" : "已是推荐键位", now);
+            return;
+        }
+        if (s_focus == SET_DEFAULT_TYPE && (!s_settings.pattern || s_settings.pattern == FEED_PATTERN_FORMULA)) {
+            notify(s_settings.pattern ? "默认记录随配方产品" : "请先选择日常模式", now);
+            return;
+        }
         if (s_focus == SET_SAVE) {
             save_settings(editor_parent(s_page), now);
             return;
@@ -1837,7 +1976,7 @@ static void choose_field(int64_t now)
         if (s_focus == SET_THEME || s_focus == SET_POWER_SAVE ||
             s_focus == SET_RECORD_SOUND || s_focus == SET_RECORD_GUARD ||
             s_focus == SET_ENABLED || s_focus == SET_SPECIAL || s_focus == SET_FALLBACK ||
-            s_focus == SET_AMOUNT_MODE) {
+            (s_focus >= SET_EXPRESSED && s_focus <= SET_LIQUID)) {
             adjust_settings(1, 1);
             return;
         }
@@ -2141,11 +2280,13 @@ static const char *auto_interval_hint(const feeding_settings_t *settings, feedin
 
 static const char *feeding_pattern_name(unsigned pattern)
 {
-    static const char *const names[] = {"未填写", "母乳亲喂", "瓶喂母乳", "混合喂养", "纯配方"};
+    static const char *const names[] = {"未填写", "母乳喂养", "母乳喂养", "混合喂养", "纯配方"};
     return names[pattern];
 }
 
-static const char *const settings_group_titles[] = {"宝宝与记录", "喂奶提醒", "设备与数据"};
+static const char *const settings_group_titles[] = {
+    "宝宝与记录", "喂奶提醒", "设备与数据", "喂养方式", "首页按键", "奶量预填",
+};
 
 static void view_settings_groups(feeding_view_t *view)
 {
@@ -2153,12 +2294,93 @@ static void view_settings_groups(feeding_view_t *view)
     row_names(view, settings_group_titles, SETTINGS_GROUP_COUNT);
 }
 
-static void view_settings(feeding_view_t *view)
+static void view_feeding_hints(feeding_view_t *view, feeding_age_t age, char hint[48], char detail[48])
+{
+    feeding_type_t usual = feeding_resolve_type(&s_settings, &s_prefs, FEED_TYPE_UNKNOWN);
+    switch (s_settings_group) {
+    case SETTINGS_FEEDING:
+        if (s_focus == SET_PROFILE) {
+            view->subtitle = "设置日常喂养和默认记录";
+            view->subtitle_detail = "不修改过去的记录";
+        } else if (s_focus == SET_KEYS) {
+            view->subtitle = "设置首页三个键的短按";
+        } else if (s_focus == SET_PREFILL) {
+            view->subtitle = "按喂养方式分别设置";
+            view->subtitle_detail = "预填量需要确认";
+        } else if (s_focus == SET_BIRTH) {
+            view->subtitle = s_birth.birth_day && !s_birth.birth_minute ? "请补填出生时分" : "用于计算宝宝年龄";
+        }
+        break;
+    case SETTINGS_PROFILE: {
+        unsigned follow = 0;
+        for (unsigned i = 0; i < FEED_KEY_COUNT; ++i) {
+            if (feeding_key_type(s_record_keys, i) == FEED_TYPE_UNKNOWN) {
+                follow |= 1u << i;
+            }
+        }
+        static const char *const keys[] = {"", "上键", "OK键", "上键和OK键", "下键", "上下键", "OK键和下键", "三个键"};
+        if (!usual) {
+            view->subtitle = "请选择日常模式和产品";
+        } else if (s_focus == SET_SPECIAL) {
+            view->subtitle = "特殊喂养停用按龄参考";
+            view->subtitle_detail = "固定预填量仍可使用";
+        } else {
+            view->subtitle = s_focus == SET_FORMULA && s_settings.pattern == FEED_PATTERN_FORMULA
+                           ? "默认记录随配方产品" : usual == FEED_TYPE_MIXED
+                           ? "同顿混合只计一次" : "固定键位不受影响";
+            snprintf(detail, 48, "%s记%s", keys[follow], feeding_ui_type(usual));
+            view->subtitle_detail = follow ? detail : "目前没有键随默认";
+        }
+        break;
+    }
+    case SETTINGS_KEYS:
+        if (s_focus == SET_RECOMMEND) {
+            view->subtitle = "OK键随默认，上键亲喂";
+            snprintf(detail, 48, "下键记%s", feeding_ui_type(feeding_key_type(feeding_recommended_keys(&s_settings), FEED_DOWN)));
+            view->subtitle_detail = detail;
+        } else if (s_focus >= SET_UP_RECORD && s_focus <= SET_DOWN_RECORD) {
+            unsigned key = s_focus - SET_UP_RECORD;
+            feeding_type_t type = feeding_resolve_type(&s_settings, &s_prefs, feeding_key_type(s_record_keys, key));
+            unsigned ml = feeding_prefill_ml(&s_settings, &s_prefs, type, age);
+            snprintf(hint, 48, "当前记录%s", feeding_ui_type(type));
+            view->subtitle = type ? hint : "请先设置喂养方式";
+            snprintf(detail, 48, "预填 %u mL，待确认", ml);
+            view->subtitle_detail = ml ? detail : "奶量留空";
+            static const char *const duplicates[] = {"与上键方式相同", "与OK键方式相同", "与下键方式相同"};
+            for (unsigned i = 0; i < FEED_KEY_COUNT; ++i) {
+                if (i != key && type && feeding_resolve_type(&s_settings, &s_prefs, feeding_key_type(s_record_keys, i)) == type) {
+                    view->subtitle_detail = duplicates[i];
+                    break;
+                }
+            }
+        }
+        break;
+    case SETTINGS_PREFILL:
+        if (s_focus >= SET_EXPRESSED_ML && s_focus <= SET_LIQUID_ML) {
+            view->subtitle = "上下键调量，长按快调";
+            view->subtitle_detail = "预填量需要确认";
+        } else {
+            view->subtitle = s_focus == SET_SAVE ? "预填量需要确认" : "OK键切换预填方式";
+            view->subtitle_detail = "亲喂和同顿混合留空";
+            if (s_focus >= SET_POWDER && s_focus <= SET_LIQUID &&
+                s_prefs.ml[s_focus - SET_EXPRESSED] == FEED_PREFILL_AGE &&
+                !feeding_prefill_ml(&s_settings, &s_prefs, FEED_TYPE_EXPRESSED + s_focus - SET_EXPRESSED, age)) {
+                view->subtitle_detail = "暂无按龄参考，留空";
+            }
+        }
+        break;
+    default: break;
+    }
+}
+
+static void view_settings(feeding_view_t *view, char hint[48], char detail[48])
 {
     static const char *const names[SET_ITEMS] = {
-        [SET_BIRTH] = "出生时间", [SET_PATTERN] = "常用喂养方式", [SET_FORMULA] = "配方产品",
-        [SET_UP_RECORD] = "上键记录", [SET_CENTER_RECORD] = "OK键记录", [SET_DOWN_RECORD] = "下键记录",
-        [SET_AMOUNT_MODE] = "奶量带入", [SET_DEFAULT_ML] = "固定奶量", [SET_SPECIAL] = "特殊喂养",
+        [SET_BIRTH] = "出生时间", [SET_PROFILE] = "喂养方式", [SET_KEYS] = "首页按键", [SET_PREFILL] = "奶量预填",
+        [SET_PATTERN] = "日常模式", [SET_FORMULA] = "配方产品", [SET_DEFAULT_TYPE] = "默认记录", [SET_SPECIAL] = "特殊喂养",
+        [SET_UP_RECORD] = "上键", [SET_CENTER_RECORD] = "OK键", [SET_DOWN_RECORD] = "下键", [SET_RECOMMEND] = "使用推荐键位",
+        [SET_EXPRESSED] = "瓶喂母乳", [SET_POWDER] = "配方奶粉", [SET_LIQUID] = "即饮配方奶",
+        [SET_EXPRESSED_ML] = "母乳奶量", [SET_POWDER_ML] = "奶粉奶量", [SET_LIQUID_ML] = "即饮奶量",
         [SET_PREPARATION] = "奶粉冲调", [SET_ENABLED] = "提醒开关", [SET_FIRST] = "第一次提醒",
         [SET_INTERVAL_MODE] = "提醒模式", [SET_ACTIVE_INTERVAL] = "下一笔", [SET_FALLBACK] = "无按龄间隔",
         [SET_INTERVAL] = "固定间隔", [SET_VOLUME] = "响铃音量", [SET_CLOCK] = "设备校时",
@@ -2174,14 +2396,16 @@ static void view_settings(feeding_view_t *view)
     feeding_age_t age = feeding_birth_age(s_birth, s_clock_ready, s_now);
     feeding_display_policy_t display = feeding_display_policy(s_display_settings);
     view->title = settings_group_titles[s_settings_group];
-    if (!view->editing) {
+    if (!view->editing && s_settings_group != SETTINGS_FEEDING) {
         view->footer = "OK键 选择   长按 退出";
     }
     if (settings_changed()) {
         view->subtitle = "修改待保存";
     }
     if (s_settings_group == SETTINGS_REMINDER) {
-        if (automatic && (s_focus == SET_INTERVAL_MODE || s_focus == SET_ACTIVE_INTERVAL)) {
+        if (reminder_rule_changed() && s_alarm.armed && (s_focus == SET_SAVE || s_focus == SET_ENABLED)) {
+            view->subtitle_detail = s_settings.enabled ? "保存后重新安排提醒" : "保存后取消本次提醒";
+        } else if (automatic && (s_focus == SET_INTERVAL_MODE || s_focus == SET_ACTIVE_INTERVAL)) {
             const char *hint = minutes ? "仅适用足月且只喝配方奶" : auto_interval_hint(&s_settings, s_birth);
             if (view->subtitle) {
                 view->subtitle_detail = hint;
@@ -2200,22 +2424,8 @@ static void view_settings(feeding_view_t *view)
         } else {
             view->subtitle = hint;
         }
-    } else if (s_focus >= SET_UP_RECORD && s_focus <= SET_DOWN_RECORD) {
-        static const char *const hints[] = {"与上键方式相同", "与OK键方式相同", "与下键方式相同"};
-        unsigned key = s_focus - SET_UP_RECORD;
-        feeding_type_t selected = feeding_key_type(s_record_keys, key);
-        for (unsigned i = 0; i < FEED_KEY_COUNT; ++i) {
-            if (i != key && feeding_key_type(s_record_keys, i) == selected) {
-                if (view->subtitle) {
-                    view->subtitle_detail = hints[i];
-                } else {
-                    view->subtitle = hints[i];
-                }
-                break;
-            }
-        }
-    } else if (s_focus == SET_BIRTH && s_birth.birth_day && !s_birth.birth_minute && !view->subtitle) {
-        view->subtitle = "请补填出生时分";
+    } else {
+        view_feeding_hints(view, age, hint, detail);
     }
     view->focus = settings_focus(fields, count);
     view->row_count = count;
@@ -2236,27 +2446,37 @@ static void view_settings(feeding_view_t *view)
                 value_text(view, row, "未填写");
             }
             break;
+        case SET_PROFILE:
         case SET_PATTERN: value_text(view, row, feeding_pattern_name(s_settings.pattern)); break;
+        case SET_KEYS: value_text(view, row, s_record_keys == feeding_recommended_keys(&s_settings)
+                                          ? "推荐" : s_record_keys == FEED_KEY_DEFAULTS ? "初始" : "自定义"); break;
+        case SET_PREFILL: value_text(view, row, "按方式"); break;
+        case SET_DEFAULT_TYPE:
+            value_text(view, row, feeding_ui_type(feeding_resolve_type(&s_settings, &s_prefs, FEED_TYPE_UNKNOWN)));
+            break;
         case SET_UP_RECORD:
         case SET_CENTER_RECORD:
         case SET_DOWN_RECORD: {
             feeding_type_t type = feeding_key_type(s_record_keys, field - SET_UP_RECORD);
-            value_text(view, row, type == FEED_TYPE_UNKNOWN ? "随常用方式" : feeding_ui_type(type));
+            value_text(view, row, type == FEED_TYPE_UNKNOWN ? "随默认" : feeding_ui_type(type));
             break;
         }
         case SET_FORMULA: value_text(view, row, feeding_ui_type(s_settings.formula_type)); break;
-        case SET_AMOUNT_MODE: {
-            unsigned ml = feeding_record_default_ml(&s_settings, age);
-            if (s_use_fixed_ml) {
-                value_text(view, row, "固定奶量");
-            } else if (ml) {
-                snprintf(value, size, "按龄 · %u mL", ml);
+        case SET_EXPRESSED:
+        case SET_POWDER:
+        case SET_LIQUID: {
+            unsigned i = field - SET_EXPRESSED;
+            unsigned ml = feeding_prefill_ml(&s_settings, &s_prefs, FEED_TYPE_EXPRESSED + i, age);
+            if (s_prefs.ml[i] == FEED_PREFILL_AGE && ml) {
+                snprintf(value, size, "按龄 %u mL", ml);
             } else {
-                value_text(view, row, "按龄 · 暂留空");
+                value_text(view, row, s_prefs.ml[i] == FEED_PREFILL_AGE ? "按龄留空" : ml ? "固定" : "留空");
             }
             break;
         }
-        case SET_DEFAULT_ML: value_amount(view, row, s_settings.default_ml); break;
+        case SET_EXPRESSED_ML:
+        case SET_POWDER_ML:
+        case SET_LIQUID_ML: value_amount(view, row, s_fixed_draft[field - SET_EXPRESSED_ML]); break;
         case SET_SPECIAL: value_text(view, row, s_settings.special ? "是" : "否"); break;
         case SET_PREPARATION: {
             const feeding_plan_t *preparation = saved_preparation();
@@ -2507,7 +2727,7 @@ static void view_preparation(feeding_view_t *view)
     view->subtitle = s_focus == PREP_BASIS && s_preparation_basis == FEED_BASIS_CDC
         ? "满2个月且用水安全" : "按产品说明和指南核对";
     row_names(view, rows, rows_on_page());
-    if (!view->editing) {
+    if (!view->editing && s_settings_group != SETTINGS_FEEDING) {
         view->footer = "OK键 选择   长按 退出";
     }
     if (s_preparation_water_c) {
@@ -2582,7 +2802,7 @@ static void render(void)
     static const char *const menu[] = {"撤销最近一笔", "喂养参考", "白噪音", "数据管理", "设置"};
     feeding_view_t view = {
         .kind = FEED_UI_LIST,
-        .hints_below = is_settings_editor(s_page) || s_page == PAGE_NOISE || s_page == PAGE_RECORD_TIME ||
+        .hints_below = is_settings_editor(s_page) || s_page == PAGE_SCHEDULE || s_page == PAGE_NOISE || s_page == PAGE_RECORD_TIME ||
                        s_page == PAGE_BIRTH_GUIDE || s_page == PAGE_BIRTH_CONFIRM || s_page == PAGE_CLEAR_RECORDS,
         .dark = preview_settings() ? s_settings.dark : s_data.settings.dark,
         .battery = s_battery,
@@ -2605,7 +2825,7 @@ static void render(void)
         view.storage_ready = s_storage;
         for (unsigned i = 0; i < FEED_KEY_COUNT; ++i) {
             feeding_type_t type = feeding_key_type(s_data.record_keys, i);
-            view.record_types[i] = type == FEED_TYPE_UNKNOWN ? feeding_record_type(&s_data.settings) : type;
+            view.record_types[i] = feeding_resolve_type(&s_data.settings, &s_data.prefs, type);
         }
         view.due = s_alarm.due;
         view.clock_ready = s_clock_ready;
@@ -2663,7 +2883,29 @@ static void render(void)
         feeding_ui_time(view.rows[0].value, sizeof(view.rows[0].value), s_new_record.stamp, true);
         break;
     case PAGE_SETTINGS: view_settings_groups(&view); break;
-    case PAGE_SETTINGS_GROUP: view_settings(&view); break;
+    case PAGE_SETTINGS_GROUP: view_settings(&view, subtitle, subtitle_detail); break;
+    case PAGE_SCHEDULE: {
+        static const char *const rows[] = {"本次提醒", "下次记录后", "返回修改", "确认保存"};
+        view.title = "提醒将变化";
+        row_names(&view, rows, SCHEDULE_ITEMS);
+        if (s_alarm.armed) {
+            movement_date_t date = movement_date_decode(s_alarm.due);
+            snprintf(view.rows[SCHEDULE_CURRENT].value, sizeof(view.rows[SCHEDULE_CURRENT].value),
+                     "保留 %02d:%02d", date.hour, date.minute);
+        } else {
+            value_text(&view, SCHEDULE_CURRENT, !s_alarm.due ? "未安排" : s_alarm.due > s_now ? "已处理" : "已到时");
+        }
+        unsigned minutes = feeding_interval_minutes(&s_settings, s_birth, s_clock_ready, s_now);
+        if (minutes || s_schedule.fallback) {
+            snprintf(view.rows[SCHEDULE_NEXT].value, sizeof(view.rows[SCHEDULE_NEXT].value),
+                     "%s %u分", minutes ? "按龄" : "备用", minutes ? minutes : s_settings.interval_min);
+        } else {
+            value_text(&view, SCHEDULE_NEXT, "暂停提醒");
+        }
+        view.subtitle = minutes ? "按龄间隔恢复可用" : "当前无按龄间隔";
+        view.subtitle_detail = minutes ? "下次记录后按龄安排" : "选第二行切换暂停或备用";
+        break;
+    }
     case PAGE_EDIT_EXIT: {
         static const char *const rows[] = {"继续编辑", "保存并退出", "不保存退出"};
         static const char *const time_rows[] = {"继续编辑", "保留并返回", "放弃并返回"};

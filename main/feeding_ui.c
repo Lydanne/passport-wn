@@ -57,7 +57,7 @@ static unsigned s_overlay_state;
 
 const char *feeding_ui_type(unsigned type)
 {
-    static const char *const names[] = {"未填写", "母乳亲喂", "瓶喂母乳", "配方奶粉", "即饮配方奶", "混合喂养"};
+    static const char *const names[] = {"未填写", "母乳亲喂", "瓶喂母乳", "配方奶粉", "即饮配方奶", "同顿混合"};
     return names[type];
 }
 
@@ -532,7 +532,7 @@ static void draw_home(const feeding_view_t *view, home_layout_t layout)
     set_text(s_home.shortcuts, view->alarm_prompt == FEED_ALARM_PROMPT_NONE ? shortcut : "");
     lv_obj_set_flag(s_home.record_keys, LV_OBJ_FLAG_HIDDEN, !keys);
     if (keys) {
-        static const char *const labels[] = {"记一笔", "母乳亲喂", "瓶喂母乳", "配方奶粉", "即饮配方", "混合喂养"};
+        static const char *const labels[] = {"记一笔", "母乳亲喂", "瓶喂母乳", "配方奶粉", "即饮配方", "同顿混合"};
         for (unsigned i = 0; i < FEED_KEY_COUNT; ++i) {
             set_text(s_home.key_labels[i], labels[view->record_types[i]]);
         }

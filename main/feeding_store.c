@@ -49,6 +49,24 @@ static uint64_t initial_record_id(void)
     return (seed & (UINT64_MAX >> 1)) + 1;
 }
 
+static void migrate_preferences(feeding_data_t *data)
+{
+    // Old fixed amounts only had an unambiguous destination for a single bottle type.
+    feeding_type_t type = feeding_record_type(&data->settings);
+    if (type == FEED_TYPE_EXPRESSED) {
+        data->prefs.milk_type = type;
+    } else if (type == FEED_TYPE_MIXED) {
+        data->prefs.mixed_type = type;
+    }
+    if (data->settings.default_ml && data->settings.default_ml <= FEEDING_MAX_ML) {
+        if (type >= FEED_TYPE_EXPRESSED && type <= FEED_TYPE_LIQUID) {
+            data->prefs.ml[type - FEED_TYPE_EXPRESSED] = data->settings.default_ml;
+        }
+        data->settings.default_ml = 0;
+    }
+    data->version = FEEDING_VERSION;
+}
+
 static bool migrate_v01(feeding_data_t *data)
 {
     legacy_header_t old;
@@ -75,7 +93,7 @@ static bool migrate_v01(feeding_data_t *data)
 
     memset(data, 0, offsetof(feeding_data_t, records));
     data->version = FEEDING_VERSION;
-    data->record_keys = FEED_KEY_DEFAULTS;
+    data->record_keys = FEED_KEY_LEGACY;
     data->clock_seed = old.clock_seed;
     data->settings = (feeding_settings_t){
         .first_at = old.settings.first_at, .interval_min = old.settings.interval_min,
@@ -93,6 +111,7 @@ static bool migrate_v01(feeding_data_t *data)
     data->birth.interval_mode = old.interval_mode;
     data->birth_guide_done = old.clock_seed || old.birth_day;
     data->next_id = old.next_id;
+    migrate_preferences(data);
     return feeding_validate(data);
 }
 
@@ -112,7 +131,12 @@ esp_err_t feeding_store_open(feeding_data_t *data)
         data->next_id = initial_record_id();
         return ESP_OK;
     }
-    // For older blobs nvs_get_blob leaves the appended display defaults intact.
+    // Older blobs leave the suffix initialized by feeding_defaults intact.
+    if (error == ESP_OK && size == offsetof(feeding_data_t, retained) &&
+        data->version == FEEDING_VERSION_WITH_DISPLAY) {
+        migrate_preferences(data);
+        size = sizeof(*data);
+    }
     if (error == ESP_OK && size == offsetof(feeding_data_t, display) &&
         data->version <= FEEDING_VERSION_WITH_RECORD_KEYS) {
         if (data->version >= FEEDING_VERSION_WITHOUT_CONFIRMATION &&
@@ -121,13 +145,13 @@ esp_err_t feeding_store_open(feeding_data_t *data)
                 data->birth_guide_done = data->clock_seed || data->birth.birth_day;
             }
             // Earlier snapshots used this byte as padding.
-            data->record_keys = FEED_KEY_DEFAULTS;
-            data->version = FEEDING_VERSION;
+            data->record_keys = FEED_KEY_LEGACY;
+            migrate_preferences(data);
         } else if (data->version == FEEDING_VERSION_CENTER_ONLY && data->record_keys < FEED_TYPE_COUNT) {
-            data->record_keys = feeding_key_set(FEED_KEY_DEFAULTS, FEED_CENTER, data->record_keys);
-            data->version = FEEDING_VERSION;
+            data->record_keys = feeding_key_set(FEED_KEY_LEGACY, FEED_CENTER, data->record_keys);
+            migrate_preferences(data);
         } else if (data->version == FEEDING_VERSION_WITH_RECORD_KEYS) {
-            data->version = FEEDING_VERSION;
+            migrate_preferences(data);
         }
         size = sizeof(*data);
     }

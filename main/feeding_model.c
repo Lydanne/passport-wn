@@ -13,7 +13,8 @@ _Static_assert(offsetof(feeding_data_t, birth_guide_done) == 246, "NVS birth gui
 _Static_assert(offsetof(feeding_data_t, record_keys) == 247, "NVS record keys offset");
 _Static_assert(offsetof(feeding_data_t, records) == 256, "NVS record offset");
 _Static_assert(offsetof(feeding_data_t, display) == 20736, "NVS v10 snapshot layout");
-_Static_assert(sizeof(feeding_data_t) == 20744, "NVS snapshot layout");
+_Static_assert(offsetof(feeding_data_t, retained) == 20744, "NVS v11 snapshot layout");
+_Static_assert(sizeof(feeding_data_t) == 20768, "NVS snapshot layout");
 
 // Limit CDC's first-days reminder example to the first three days.
 enum { FORMULA_FIRST_DAYS = 3, FORMULA_FIRST_WEEK = 7 };
@@ -41,6 +42,10 @@ void feeding_defaults(feeding_data_t *data)
     memset(data, 0, sizeof(*data));
     data->version = FEEDING_VERSION;
     data->record_keys = FEED_KEY_DEFAULTS;
+    data->prefs = (feeding_preferences_t){
+        .ml = {0, FEED_PREFILL_AGE, FEED_PREFILL_AGE},
+        .milk_type = FEED_TYPE_NURSING, .mixed_type = FEED_TYPE_EXPRESSED,
+    };
     data->display = (feeding_display_settings_t){.brightness = 85, .timeout_index = 2};
     data->settings.enabled = 1;
     data->settings.interval_min = 180;
@@ -163,13 +168,31 @@ bool feeding_validate(const feeding_data_t *data)
         settings->enabled > 1 || settings->special > 1 || settings->dark > 1 ||
         settings->interval_min < FEEDING_MIN_INTERVAL || settings->interval_min > FEEDING_MAX_INTERVAL ||
         settings->use_fixed_fallback > 1 || settings->birth_defaults_set > 1 ||
-        settings->default_ml > FEEDING_MAX_ML ||
+        settings->default_ml != 0 ||
         data->preparation_configured > 1 ||
         (data->preparation_configured && data->plans[FEEDING_PREPARATION_SLOT].type != FEED_TYPE_POWDER) ||
         settings->pattern >= FEED_PATTERN_COUNT ||
         (settings->formula_type != FEED_TYPE_UNKNOWN && settings->formula_type != FEED_TYPE_POWDER &&
          settings->formula_type != FEED_TYPE_LIQUID)) {
         return false;
+    }
+    if ((data->prefs.milk_type != FEED_TYPE_NURSING && data->prefs.milk_type != FEED_TYPE_EXPRESSED) ||
+        !data->prefs.mixed_type || data->prefs.mixed_type >= FEED_TYPE_COUNT) {
+        return false;
+    }
+    for (unsigned i = 0; i < FEED_PREFILL_COUNT; ++i) {
+        unsigned ml = data->prefs.ml[i];
+        if (ml > FEEDING_MAX_ML && !(i && ml == FEED_PREFILL_AGE)) {
+            return false;
+        }
+    }
+    const feeding_schedule_t *held = &data->retained;
+    if (held->record_id || held->stamp || held->due) {
+        const feeding_record_t *record = feeding_find_record(data, held->record_id, NULL);
+        if (!record || !held->record_id || record->stamp != held->stamp || !movement_stamp_valid(held->due) ||
+            (held->due && (held->due <= held->stamp || held->due - held->stamp > FEEDING_MAX_INTERVAL * 60u))) {
+            return false;
+        }
     }
     for (unsigned i = 0; i < data->count; ++i) {
         const feeding_record_t *record = feeding_record_at(data, i);
@@ -340,12 +363,34 @@ feeding_amount_range_t feeding_general_amount_per_feed(feeding_guide_t guide)
     }
 }
 
-unsigned feeding_record_default_ml(const feeding_settings_t *settings, feeding_age_t age)
+feeding_type_t feeding_resolve_type(const feeding_settings_t *settings, const feeding_preferences_t *prefs,
+                                    feeding_type_t selected)
 {
-    if (settings->default_ml) {
-        return settings->default_ml;
+    if (selected != FEED_TYPE_UNKNOWN) {
+        return selected;
     }
-    if (settings->pattern != FEED_PATTERN_FORMULA || settings->formula_type == FEED_TYPE_UNKNOWN) {
+    return settings->pattern == FEED_PATTERN_MIXED ? prefs->mixed_type : feeding_record_type(settings);
+}
+
+uint8_t feeding_recommended_keys(const feeding_settings_t *settings)
+{
+    feeding_type_t down = settings->pattern == FEED_PATTERN_FORMULA ? FEED_TYPE_LIQUID
+                        : settings->pattern == FEED_PATTERN_MIXED ? FEED_TYPE_POWDER : FEED_TYPE_EXPRESSED;
+    return feeding_key_set(FEED_KEY_DEFAULTS, FEED_DOWN, down);
+}
+
+unsigned feeding_prefill_ml(const feeding_settings_t *settings, const feeding_preferences_t *prefs,
+                            feeding_type_t type, feeding_age_t age)
+{
+    if (type < FEED_TYPE_EXPRESSED || type > FEED_TYPE_LIQUID) {
+        return 0;
+    }
+    unsigned ml = prefs->ml[type - FEED_TYPE_EXPRESSED];
+    if (ml != FEED_PREFILL_AGE) {
+        return ml;
+    }
+    if (type == FEED_TYPE_EXPRESSED || settings->pattern != FEED_PATTERN_FORMULA ||
+        settings->formula_type == FEED_TYPE_UNKNOWN) {
         return 0;
     }
     return feeding_general_amount_per_feed(feeding_guide(settings, age)).min_ml;
@@ -458,6 +503,9 @@ bool feeding_append(feeding_data_t *data, feeding_record_t record)
             }
         } while (feeding_find_record(data, record.id, NULL));
     }
+    if (data->retained.record_id && record.stamp >= data->retained.stamp) {
+        data->retained = (feeding_schedule_t){0};
+    }
     data->records[data->head] = record;
     data->head = (data->head + 1) % FEEDING_CAPACITY;
     ++data->count;
@@ -472,6 +520,10 @@ bool feeding_update(feeding_data_t *data, unsigned index, feeding_record_t recor
     feeding_record_t *existing = &data->records[record_slot(data, index)];
     bool changed = !feeding_record_same_values(existing, &record);
     if (changed || record.flags != existing->flags) {
+        if (record.stamp != existing->stamp && data->retained.record_id &&
+            (existing->id == data->retained.record_id || record.stamp > data->retained.stamp)) {
+            data->retained = (feeding_schedule_t){0};
+        }
         record.id = existing->id;
         record.edited_at = changed ? now + 1 : existing->edited_at;
         *existing = record;
@@ -484,10 +536,7 @@ bool feeding_undo(feeding_data_t *data)
     if (!data->count) {
         return false;
     }
-    data->head = record_slot(data, 0);
-    data->records[data->head] = (feeding_record_t){0};
-    --data->count;
-    return true;
+    return feeding_delete(data, 0);
 }
 
 bool feeding_delete(feeding_data_t *data, unsigned index)
@@ -495,15 +544,22 @@ bool feeding_delete(feeding_data_t *data, unsigned index)
     if (index >= data->count) {
         return false;
     }
+    if (feeding_record_at(data, index)->id == data->retained.record_id) {
+        data->retained = (feeding_schedule_t){0};
+    }
     // Shift only the newer records toward the gap, then retire the old head.
     for (unsigned i = index; i > 0; --i) {
         data->records[record_slot(data, i)] = data->records[record_slot(data, i - 1)];
     }
-    return feeding_undo(data);
+    data->head = record_slot(data, 0);
+    data->records[data->head] = (feeding_record_t){0};
+    --data->count;
+    return true;
 }
 
 void feeding_clear_records(feeding_data_t *data)
 {
+    data->retained = (feeding_schedule_t){0};
     memset(data->records, 0, sizeof(data->records));
     data->head = 0;
     data->count = 0;
@@ -649,10 +705,29 @@ static uint32_t due_at(const feeding_data_t *data, uint32_t now, uint32_t *next_
     }
     // Ignore entries shifted into the future by a backward clock correction.
     const feeding_record_t *latest = latest_through(data, now, next_record);
+    if (latest && latest->id == data->retained.record_id && latest->stamp == data->retained.stamp) {
+        return data->retained.due;
+    }
     // The interval belongs to this feeding. An age transition affects the next entry.
     unsigned minutes = latest ? feeding_reminder_minutes(&data->settings, data->birth, true, latest->stamp) : 0;
     uint32_t due = latest ? (minutes ? latest->stamp + minutes * 60u : 0) : data->settings.first_at;
     return movement_stamp_valid(due) ? due : 0;
+}
+
+// A profile edit affects future feeds only. Bind the existing deadline (including a
+// pause) to its feed, so a restart never retroactively schedules an older record.
+void feeding_retain_schedule(feeding_data_t *draft, const feeding_data_t *saved, uint32_t now)
+{
+    if (!saved->settings.enabled || saved->birth.interval_mode != FEED_INTERVAL_AUTO_FORMULA) {
+        return;
+    }
+    const feeding_record_t *latest = feeding_latest_through(saved, now);
+    if (latest) {
+        uint32_t due = due_at(saved, now, NULL);
+        if (due != due_at(draft, now, NULL)) {
+            draft->retained = (feeding_schedule_t){latest->id, latest->stamp, due};
+        }
+    }
 }
 
 static bool already_settled(const feeding_data_t *data, uint32_t due)

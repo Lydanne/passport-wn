@@ -117,7 +117,7 @@
             <option value="2">瓶喂母乳</option>
             <option value="3">配方奶粉</option>
             <option value="4">即饮配方奶</option>
-            <option value="5">混合喂养</option>
+            <option value="5">同顿混合</option>
           </select>
         </label>
       </div>
@@ -203,7 +203,7 @@
         <summary>响应字段与类型编号</summary>
         <p><code>total</code> 是符合条件的总笔数，<code>records</code> 是当前页数据。逐页增大 <code>page</code>，直到 <code>(page + 1) × pageSize</code> 达到总笔数。每笔的 <code>id</code> 是字符串，<code>time</code> 精确到秒，<code>ml</code> 为奶量，空值为 <code>null</code>。<code>ordinal</code> 是当天同类记录的序号。</p>
         <p><code>typeConfirmed</code> 和 <code>amountConfirmed</code> 是方式和奶量确认状态，<code>defaults</code> 表示记录曾带入默认值，<code>editedAt</code> 是最后修改时间。<code>deviceTime</code> 为设备本地时间，待校时时为 <code>null</code>。</p>
-        <p><code>type</code> 编号依次为 0 未填写、1 母乳亲喂、2 瓶喂母乳、3 配方奶粉、4 即饮配方奶、5 混合喂养。</p>
+        <p><code>type</code> 编号依次为 0 未填写、1 母乳亲喂、2 瓶喂母乳、3 配方奶粉、4 即饮配方奶、5 同顿混合。</p>
       </details>
       <details>
         <summary>新增、修改与删除</summary>

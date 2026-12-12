@@ -104,7 +104,7 @@ int main(void)
     feeding_data_t data;
     assert(feeding_store_open(&data) == ESP_OK && !data.count);
     data.settings.birth_defaults_set = 1;
-    data.settings.default_ml = 115;
+    data.prefs.ml[1] = 115;
     data.record_guard_disabled = 1;
     data.settings.enabled = 1;
     assert(feeding_append(&data, (feeding_record_t){.stamp = 200, .ml = 100, .type = FEED_TYPE_POWDER, .edited_at = 301}));
@@ -116,7 +116,7 @@ int main(void)
     assert(feeding_store_save(&data) == ESP_FAIL);
     assert(feeding_store_open(&data) == ESP_OK);
     assert(data.count == 1 && data.settled[0] == 11000);
-    assert(data.settings.birth_defaults_set && data.settings.default_ml == 115);
+    assert(data.settings.birth_defaults_set && data.prefs.ml[1] == 115);
     assert(data.record_guard_disabled == 1);
     assert(feeding_record_at(&data, 0)->ml == 100 && feeding_record_at(&data, 0)->edited_at == 301);
 
@@ -166,7 +166,7 @@ int main(void)
     flash_data.birth_guide_done = 1;
     flash_data.record_keys = FEED_TYPE_POWDER; // This was a padding byte in version 8.
     assert(feeding_store_open(&data) == ESP_OK && data.version == FEEDING_VERSION);
-    assert(data.birth_guide_done && data.record_keys == FEED_KEY_DEFAULTS && data.count == 1);
+    assert(data.birth_guide_done && data.record_keys == FEED_KEY_LEGACY && data.count == 1);
     assert(data.settings.pattern == FEED_PATTERN_NURSING && feeding_record_at(&data, 0)->ml == 100);
     flash_data.version = FEEDING_VERSION_CENTER_ONLY;
     flash_data.record_keys = FEED_TYPE_MIXED;
@@ -188,6 +188,35 @@ int main(void)
     data.display = (feeding_display_settings_t){.brightness = 65, .timeout_index = 4, .power_save = 1};
     assert(feeding_store_save(&data) == ESP_OK && feeding_store_open(&data) == ESP_OK);
     assert(data.display.power_save && data.display.brightness == 65 && data.display.timeout_index == 4);
+    // A v11 snapshot has display settings, explicit shortcuts and one global amount.
+    flash_size = 20744;
+    assert(feeding_store_open(&data) == ESP_ERR_INVALID_STATE);
+    flash_data.version = FEEDING_VERSION_WITH_DISPLAY;
+    flash_data.settings.pattern = FEED_PATTERN_FORMULA;
+    flash_data.settings.default_ml = 112;
+    flash_data.record_keys = FEED_KEY_LEGACY;
+    assert(feeding_store_open(&data) == ESP_OK && data.version == FEEDING_VERSION);
+    assert(data.display.brightness == 65 && data.display.power_save && data.count == 1);
+    assert(data.record_keys == FEED_KEY_LEGACY && !data.settings.default_ml);
+    assert(!data.prefs.ml[0] && data.prefs.ml[1] == 112 && data.prefs.ml[2] == FEED_PREFILL_AGE);
+    flash_data.settings.pattern = FEED_PATTERN_MIXED;
+    assert(feeding_store_open(&data) == ESP_OK && data.prefs.mixed_type == FEED_TYPE_MIXED);
+    assert(!data.prefs.ml[0] && data.prefs.ml[1] == FEED_PREFILL_AGE);
+    flash_data.settings.pattern = FEED_PATTERN_EXPRESSED;
+    assert(feeding_store_open(&data) == ESP_OK && data.prefs.milk_type == FEED_TYPE_EXPRESSED);
+    assert(data.prefs.ml[0] == 112 && data.record_keys == FEED_KEY_LEGACY);
+    data.settings.enabled = 1;
+    data.retained = (feeding_schedule_t){feeding_latest(&data)->id, 200, 7400};
+    assert(feeding_store_save(&data) == ESP_OK && feeding_store_open(&data) == ESP_OK);
+    feeding_alarm_t alarm;
+    feeding_alarm_rebase(&alarm, &data, true, 300);
+    assert(alarm.armed && alarm.due == 7400 && data.prefs.ml[0] == 112);
+    data.prefs.ml[0] = FEED_PREFILL_AGE;
+    assert(!feeding_validate(&data));
+    data.prefs.ml[0] = 112;
+    data.retained.stamp++;
+    assert(!feeding_validate(&data));
+    data.retained.stamp--;
     data.display.brightness = 0;
     assert(!feeding_validate(&data));
     data.display.brightness = 71;

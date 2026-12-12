@@ -3,7 +3,8 @@
 #include "movement_log.h"
 
 enum {
-    FEEDING_VERSION = 11,
+    FEEDING_VERSION = 12,
+    FEEDING_VERSION_WITH_DISPLAY = 11,
     FEEDING_VERSION_WITH_RECORD_KEYS = 10,
     FEEDING_VERSION_CENTER_ONLY = 9,
     FEEDING_VERSION_WITHOUT_CONFIRMATION = 5,
@@ -33,7 +34,8 @@ typedef enum { FEED_UP, FEED_CENTER, FEED_DOWN, FEED_KEY_COUNT } feeding_key_t;
 // Store three base-six digits in the former padding byte to keep the record offset unchanged.
 enum {
     FEED_KEY_LIMIT = FEED_TYPE_COUNT * FEED_TYPE_COUNT * FEED_TYPE_COUNT,
-    FEED_KEY_DEFAULTS = FEED_TYPE_NURSING + FEED_TYPE_COUNT * (FEED_TYPE_POWDER + FEED_TYPE_COUNT * FEED_TYPE_POWDER),
+    FEED_KEY_DEFAULTS = FEED_TYPE_NURSING + FEED_TYPE_COUNT * FEED_TYPE_COUNT * FEED_TYPE_POWDER,
+    FEED_KEY_LEGACY = FEED_TYPE_NURSING + FEED_TYPE_COUNT * (FEED_TYPE_POWDER + FEED_TYPE_COUNT * FEED_TYPE_POWDER),
 };
 _Static_assert(FEED_KEY_LIMIT <= 256, "NVS shortcut capacity");
 
@@ -111,7 +113,7 @@ typedef struct {
 typedef struct {
     uint32_t first_at;
     uint16_t interval_min;
-    uint16_t default_ml; // Zero uses the applicable general single-feed reference.
+    uint16_t default_ml; // Legacy global amount, consumed during migration.
     uint8_t enabled, volume, formula_type, special, dark, pattern, birth_defaults_set, use_fixed_fallback;
 } feeding_settings_t;
 
@@ -143,6 +145,18 @@ typedef struct {
 
 feeding_display_policy_t feeding_display_policy(feeding_display_settings_t settings);
 
+enum { FEED_PREFILL_COUNT = FEED_TYPE_LIQUID - FEED_TYPE_EXPRESSED + 1, FEED_PREFILL_AGE = UINT16_MAX };
+
+typedef struct {
+    uint16_t ml[FEED_PREFILL_COUNT]; // Expressed, powder, liquid. Zero leaves the amount blank.
+    uint8_t milk_type, mixed_type;
+} feeding_preferences_t;
+
+typedef struct {
+    uint64_t record_id;
+    uint32_t stamp, due; // A retained zero deadline keeps a paused feed paused.
+} feeding_schedule_t;
+
 typedef struct {
     uint32_t version;
     uint32_t clock_seed;
@@ -160,6 +174,8 @@ typedef struct {
     uint64_t next_id;
     feeding_record_t records[FEEDING_CAPACITY];
     feeding_display_settings_t display; // Appended so legacy record offsets remain unchanged.
+    feeding_schedule_t retained;
+    feeding_preferences_t prefs;
 } feeding_data_t;
 
 typedef struct {
@@ -217,7 +233,11 @@ bool feeding_preparation_applies(const feeding_plan_t *preparation,
                                 const feeding_settings_t *settings, feeding_age_t age);
 feeding_guide_t feeding_guide(const feeding_settings_t *settings, feeding_age_t age);
 feeding_amount_range_t feeding_general_amount_per_feed(feeding_guide_t guide);
-unsigned feeding_record_default_ml(const feeding_settings_t *settings, feeding_age_t age);
+feeding_type_t feeding_resolve_type(const feeding_settings_t *settings, const feeding_preferences_t *prefs,
+                                    feeding_type_t selected);
+unsigned feeding_prefill_ml(const feeding_settings_t *settings, const feeding_preferences_t *prefs,
+                            feeding_type_t type, feeding_age_t age);
+uint8_t feeding_recommended_keys(const feeding_settings_t *settings);
 unsigned feeding_interval_minutes(const feeding_settings_t *settings, feeding_birth_settings_t birth,
                                   bool clock_valid, uint32_t now);
 unsigned feeding_reminder_minutes(const feeding_settings_t *settings, feeding_birth_settings_t birth,
@@ -241,6 +261,7 @@ unsigned feeding_day_records(const feeding_data_t *data, int day,
 feeding_record_page_t feeding_record_page(const feeding_data_t *data, uint32_t day,
                                          unsigned type, unsigned page,
                                          feeding_record_order_t order[FEEDING_CAPACITY]);
+void feeding_retain_schedule(feeding_data_t *draft, const feeding_data_t *saved, uint32_t now);
 void feeding_alarm_rebase(feeding_alarm_t *alarm, const feeding_data_t *data,
                           bool clock_valid, uint32_t now);
 feeding_alarm_state_t feeding_alarm_check(const feeding_alarm_t *alarm, uint32_t now);

@@ -13,11 +13,11 @@ the device hotspot for clock sync or file transfer.
    page sends the phone's local time. Open `http://192.168.4.1` if it does not appear automatically.
 2. The hotspot closes after sync. After the first clock setup, enter the birth
    time, choose Save Settings, and check and save the full timestamp on the review page.
-   This sets the age, feeding references, and default volume. You can fill it
+   This sets the age, feeding references, and age-based volume. You can fill it
    in later under Settings → Baby and Records. If the hotspot times out before
    sync, press OK on Home and choose Auto Sync to reopen it.
 3. New devices start with formula feeding, powdered formula, and reminders
-   enabled. On Home, Up defaults to direct nursing and both OK and Down default to powdered formula.
+   enabled. On Home, Up logs direct nursing, OK follows the default entry type (initially powdered formula), and Down logs powdered formula.
    Hold OK to open the menu and press Up from the first item to reach Settings.
 
 ## Screen legend
@@ -51,7 +51,7 @@ The app rendered these screens with sample data.
 | Button on Home | Action |
 | --- | --- |
 | Press Up | By default, log direct nursing and leave the volume blank. |
-| Press OK | By default, log powdered formula. During an alert, press once to stop the sound. Release and press again to log. |
+| Press OK | Follow the default entry type, initially powdered formula. During an alert, press once to stop the sound. Release and press again to log. |
 | Press Down | By default, log powdered formula. |
 | Hold Up | Open Seven Days, starting with the seven days ending today. Press Up or Down to choose a day within the week. Hold Up for the previous week or Down for the next week. Press OK for the selected day's hourly trend, then again for its records. |
 | Hold Down | Open Today to see feeds by hour. Press OK to open today's log. |
@@ -78,9 +78,8 @@ flowchart TD
 ![An entry with defaults, separate volume totals, and the record dots in dark mode](feeding-assistant/record-status.png)
 
 - A button assigned to a specific feeding type marks that type as confirmed.
-  The direct-nursing shortcut leaves the volume blank. For powdered formula or
-  another selected type that matches the usual method, an available default
-  volume is prefilled for review. Direct nursing also leaves volume blank when a button follows the usual method. Press OK on an entry to check or edit it. Saving confirms
+  Types set by Follow Default and all prefilled volumes need confirmation.
+  Press OK on an entry to check or edit it. Saving confirms
   changes to type or volume. Changing only the time preserves both confirmation
   states. Choose Confirm Type and Volume and then Save Record to confirm the
   filled values together. When leaving with a draft, choose to continue, save, or discard.
@@ -111,15 +110,16 @@ Under Settings, choose Baby and Records, Feeding Reminders, or Device and Data.
 Each row shows its current value on the right. Settings show up to seven items per page, with hints below the options. Press Up on the first item to jump to the last, or Down on the last to return to the first. Open Birth Time to see and edit
 the full date and time. Once entered, the baby's age appears on Home.
 
-1. In Baby and Records → Birth Time, enter the year, month, day, hour, and
-   minute. Choose Save Settings, review the full timestamp, and save it.
-   The same group lets you adjust the usual
-   feeding method and formula type.
-2. Choose Age-Based or Fixed Volume. Age-Based shows the volume currently
-   available to prefill and leaves the field blank when no single-feed amount
-   applies. Enter your preferred volume when using Fixed Volume.
-   Matching button assignments show a hint and can still be saved. In the same group, open the Up, OK, or Down button setting and use Up or Down to choose a type
-   or follow the usual method.
+![Feeding mode, button assignments, prefills, reminder preview and duplicate hint](feeding-assistant/feeding-modes.png)
+
+1. In Baby and Records → Birth Time, enter the date and time. Choose Save Settings, review the timestamp and save.
+2. Under Baby and Records, open and save each page separately.
+
+   - **Feeding Mode**. Press OK to edit and Up or Down to select the daily pattern. Breastfeeding defaults to direct nursing or expressed milk. Formula feeding follows the selected product. For mixed feeding, choose the most frequent entry type. A single feed combining different types counts once. Special feeding disables age-based references. Formula Preparation appears only for powdered formula without special feeding.
+   - **Home Buttons**. Assign a type or Follow Default to each button. Check the effective action under the options. Duplicate assignments are allowed. Applying recommended buttons changes all three only after saving. Updates preserve your existing buttons.
+   - **Volume Prefill**. Press OK to cycle between blank and fixed. Powdered and ready-to-feed formula also support age-based amounts, left blank when unavailable. For fixed amounts, edit the next row from 1 to 999 mL. Hold Up or Down for faster changes. Each entry uses its own type's setting. Nursing and combined feeds stay blank. Updates transfer an old fixed amount only to an identifiable bottle type.
+
+   When a feeding mode change affects age-based reminders, check the current reminder and the next entry before saving. If no age-based interval applies, press OK on the second row to switch between pausing and using the fallback. Confirm Save preserves the existing deadline across restarts after clock sync. The new rule starts with the next feed. Past entries stay unchanged.
 3. Choose Save Settings to apply edits on the current page. Holding OK returns directly if values are unchanged or restored.
    With pending edits, it offers Continue Editing, Save and Exit, or Exit Without Saving. A
    subpage can save its own edits while its parent has a draft. If both have
@@ -311,7 +311,7 @@ flashing the corresponding build.
 | Save a birth time and check Home across midnight and 24 hours after birth | Home keeps showing hours at midnight. At 24 hours it shows one completed day, and the reference and default volume change together. |
 | Save only a temperature in Formula Preparation, restart, and reopen the page | Settings shows the saved temperature. The reference prompts for a check, and the feeding log remains available. |
 | Log a feed, save a time correction, then select Confirm Type and Volume and save | The time correction keeps the volume unconfirmed. Saving the explicit confirmation updates the confirmed total. |
-| Set OK Button to Bottled Breast Milk and save. On Home, press Up, OK, and Down at least one minute apart | The entries are direct nursing, bottled breast milk and powdered formula. Hold Down to open Today and review the three entries. |
+| In Home Buttons, set OK to Bottled Breast Milk and save. On Home, press Up, OK, and Down at least one minute apart | The entries are direct nursing, bottled breast milk and powdered formula. Hold Down to open Today and review the three entries. |
 | With duplicate protection and record sounds enabled, tap a record button within a minute of saving | The count stays the same and the device plays two short descending notes. Home shows the remaining wait before the record buttons return. |
 | Enable a reminder, let the screen turn off, and wait through several repeats | The four-note chime continues. The first press of OK stops it and leaves the count as it was. Release and press OK again to add a single feed. |
 | Turn off Feeding Reminders, save, and log another feed from Home | Home shows elapsed time, the last feeding time, and the volume status. OK logs a feed. Turn reminders back on and save to restore the countdown. |

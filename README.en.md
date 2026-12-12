@@ -2,7 +2,7 @@
 
 # Feeding Assistant
 
-An offline feeding log and reminder for FoloToy AI Passport. Each Home button can log a specific feeding type or follow your usual method. Home emphasizes the countdown when reminders are
+An offline feeding log and reminder for FoloToy AI Passport. Each Home button can log a specific feeding type or follow your default entry type. Home emphasizes the countdown when reminders are
 on and the time since the last feed when they are off. Both layouts show the last feeding method and today’s count. Prefilled volumes are marked for confirmation. Saving the birth time
 updates the baby's age and feeding references.
 
@@ -14,8 +14,8 @@ updates the baby's age and feeding references.
    OK opens Clock Setup. After the first clock setup, enter the baby's birth
    time for age and feeding references, or choose to fill it in later.
 2. Reminders and duplicate protection start enabled. On the lit home screen,
-   Up defaults to nursing and both OK and Down default to powdered formula.
-   Customize each button under Settings → Baby and Records and save. Open the log from Today's Trend to fill in the actual volume.
+   Up logs nursing, OK follows the default entry type (initially powdered formula), and Down logs powdered formula.
+   Under Settings → Baby and Records, customize [feeding mode, Home buttons and volume prefills](docs/assets/feeding-assistant-guide.md#saving-settings). Open the log from Today's Trend to fill in the actual volume.
 3. At the deadline, a four-note chime repeats. Press OK once to stop it,
    release the button, and press again to log a feed. [See the reminder screens](docs/assets/feeding-assistant-guide.md#reminders)
 4. On Home, hold Up for Seven Days. Press Up or Down to choose a day, or hold

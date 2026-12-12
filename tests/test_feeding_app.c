@@ -187,6 +187,15 @@ static bool send_key(input_state_t *keys, movement_idle_t *idle, movement_key_ev
 
 static void enter_settings_group(settings_group_t group, int64_t at)
 {
+    if (group >= SETTINGS_PROFILE) {
+        enter_settings_group(SETTINGS_FEEDING, at);
+        for (unsigned i = SETTINGS_PROFILE; i <= (unsigned)group; ++i) {
+            press(BSP_BTN_DOWN, false, at);
+        }
+        press(BSP_BTN_OK, false, at);
+        assert(s_page == PAGE_SETTINGS_GROUP && s_settings_group == group);
+        return;
+    }
     go(PAGE_MENU, MENU_SETTINGS);
     press(BSP_BTN_OK, false, at);
     assert(s_page == PAGE_SETTINGS);
@@ -242,23 +251,23 @@ static void option_navigation(void)
     enter_settings_group(SETTINGS_FEEDING, at);
     press(BSP_BTN_UP, false, at);
     render();
-    assert(s_focus == SET_SAVE && view.focus + 1 == view.row_count && view.page_number == 2);
+    assert(s_focus == SET_PREPARATION && view.row_count == 5 && !view.page_count);
     press(BSP_BTN_DOWN, false, at);
     assert(s_focus == SET_BIRTH);
-    for (int i = 0; i < 6; ++i) {
-        press(BSP_BTN_DOWN, false, at);
+    enter_settings_group(SETTINGS_PREFILL, at);
+    for (unsigned field = SET_EXPRESSED; field <= SET_LIQUID; ++field) {
+        s_focus = field;
+        press(BSP_BTN_OK, false, at);
     }
-    render();
-    assert(view.focus == 6 && view.page_number == 1 && view.page_count == 2);
+    press(BSP_BTN_DOWN, false, at);
+    assert(s_focus == SET_LIQUID_ML);
     press(BSP_BTN_DOWN, false, at);
     render();
-    assert(view.focus == 7 && view.page_number == 2 && s_focus == SET_SPECIAL);
+    assert(s_focus == SET_SAVE && view.focus == 6 && view.row_count == 7 && !view.page_count);
+    press(BSP_BTN_DOWN, false, at);
+    assert(s_focus == SET_EXPRESSED);
     press(BSP_BTN_UP, false, at);
-    assert(s_focus == SET_AMOUNT_MODE);
-    press(BSP_BTN_OK, false, at);
-    press(BSP_BTN_DOWN, false, at);
-    render();
-    assert(view.focus == 7 && view.page_number == 2 && s_focus == SET_DEFAULT_ML);
+    assert(s_focus == SET_SAVE);
 
     enter_settings_group(SETTINGS_REMINDER, at);
     press(BSP_BTN_OK, false, at);
@@ -282,14 +291,21 @@ static void settings_exit_and_phone_clock(void)
     assert(apply_clock((movement_clock_sample_t){initial, at}, at));
 
     unsigned writes = saves;
-    for (unsigned group = 0; group < SETTINGS_GROUP_COUNT; ++group) {
+    for (unsigned group = SETTINGS_REMINDER; group <= SETTINGS_PREFILL; ++group) {
         enter_settings_group(group, at);
         unsigned fields[SET_ITEMS];
         unsigned count = settings_fields(fields);
         render();
         assert(fields[count - 1] == SET_SAVE && !strcmp(view.rows[count - 1].name, "保存设置"));
         press(BSP_BTN_OK, true, at);
-        assert(s_page == PAGE_SETTINGS && s_focus == group && saves == writes);
+        if (group >= SETTINGS_PROFILE) {
+            assert(s_page == PAGE_SETTINGS_GROUP && s_focus == SET_PROFILE + group - SETTINGS_PROFILE);
+            press(BSP_BTN_OK, true, at);
+            assert(s_page == PAGE_SETTINGS && s_focus == SETTINGS_FEEDING);
+        } else {
+            assert(s_page == PAGE_SETTINGS && s_focus == group);
+        }
+        assert(saves == writes);
     }
 
     // Suggested dates and merely entering edit mode do not create an unsaved change.
@@ -494,7 +510,7 @@ static void home_record_shortcuts(void)
     feeding_defaults(&s_data);
     s_storage = true;
     s_data.settings.enabled = 0;
-    s_data.settings.default_ml = 100;
+    s_data.prefs.ml[1] = 100;
     s_data.record_guard_disabled = 1;
     assert(apply_clock((movement_clock_sample_t){stamp, at}, at));
     go(PAGE_HOME, 0);
@@ -506,25 +522,28 @@ static void home_record_shortcuts(void)
     enter_settings_group(SETTINGS_FEEDING, at);
     press(BSP_BTN_DOWN, false, at);
     press(BSP_BTN_DOWN, false, at);
+    assert(s_focus == SET_KEYS);
+    press(BSP_BTN_OK, false, at);
     assert(s_focus == SET_UP_RECORD);
     press(BSP_BTN_DOWN, false, at);
     render();
-    assert(s_focus == SET_CENTER_RECORD && !strcmp(view.rows[view.focus].name, "OK键记录"));
-    assert(!strcmp(view.rows[view.focus].value, "type"));
-    assert(view.subtitle && !strcmp(view.subtitle, "与下键方式相同"));
+    assert(s_focus == SET_CENTER_RECORD && !strcmp(view.rows[view.focus].name, "OK键"));
+    assert(!strcmp(view.rows[view.focus].value, "随默认"));
+    assert(view.subtitle_detail && !strcmp(view.subtitle_detail, "与下键方式相同"));
     press(BSP_BTN_OK, false, at);
-    press(BSP_BTN_DOWN, false, at);
+    press(BSP_BTN_UP, false, at);
+    press(BSP_BTN_UP, false, at);
     assert(feeding_key_type(s_record_keys, FEED_CENTER) == FEED_TYPE_EXPRESSED && settings_changed());
     press(BSP_BTN_OK, true, at);
     select_editor_exit(EDIT_EXIT_DISCARD, at);
     assert(flash.record_keys == FEED_KEY_DEFAULTS);
 
-    enter_settings_group(SETTINGS_FEEDING, at);
+    enter_settings_group(SETTINGS_KEYS, at);
     for (unsigned field = SET_UP_RECORD; field <= SET_DOWN_RECORD; ++field) {
         s_focus = field;
         press(BSP_BTN_OK, false, at);
-        press(field == SET_CENTER_RECORD ? BSP_BTN_DOWN : BSP_BTN_UP, false, at);
-        if (field == SET_UP_RECORD) {
+        press(BSP_BTN_UP, false, at);
+        if (field != SET_DOWN_RECORD) {
             press(BSP_BTN_UP, false, at);
         }
         press(BSP_BTN_OK, false, at);
@@ -567,6 +586,149 @@ static void home_record_shortcuts(void)
     press(BSP_BTN_OK, false, at + 3 * second);
     assert(feeding_latest(&flash)->type == FEED_TYPE_NURSING && !feeding_latest(&flash)->ml);
     assert(feeding_latest(&flash)->flags == FEED_RECORD_DEFAULTS);
+}
+
+static void profile_and_prefill(void)
+{
+    int64_t at = fake_now + 1000000;
+    feeding_defaults(&s_data);
+    s_data.settings.enabled = 0;
+    s_data.record_guard_disabled = 1;
+    s_data.prefs.ml[0] = 65;
+    s_data.prefs.ml[1] = 100;
+    s_data.prefs.ml[2] = 85;
+    assert(apply_clock((movement_clock_sample_t){140 * MOVEMENT_DAY, at}, at));
+    unsigned writes = saves;
+    enter_settings_group(SETTINGS_PROFILE, at);
+    press(BSP_BTN_OK, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    assert(s_settings.pattern == FEED_PATTERN_NURSING && !setting_visible(SET_FORMULA));
+    press(BSP_BTN_UP, false, at);
+    press(BSP_BTN_OK, true, at);
+    assert(s_settings_group == SETTINGS_FEEDING && s_focus == SET_PROFILE && saves == writes);
+    press(BSP_BTN_OK, false, at);
+    s_focus = SET_FORMULA;
+    adjust_settings(1, 1);
+    save_settings_from_page(at);
+    assert(s_settings_group == SETTINGS_FEEDING && !setting_visible(SET_PREPARATION));
+    return_home(at);
+    render();
+    assert(view.record_types[FEED_CENTER] == FEED_TYPE_LIQUID && view.record_types[FEED_DOWN] == FEED_TYPE_POWDER);
+    press(BSP_BTN_OK, false, at);
+    assert(feeding_latest(&flash)->ml == 85 && feeding_latest(&flash)->flags == FEED_RECORD_DEFAULTS);
+    press(BSP_BTN_DOWN, false, at);
+    assert(feeding_latest(&flash)->ml == 100 && feeding_latest(&flash)->type == FEED_TYPE_POWDER);
+    enter_settings_group(SETTINGS_PROFILE, at);
+    adjust_settings(-1, -1);
+    s_focus = SET_DEFAULT_TYPE;
+    adjust_settings(1, 1);
+    save_settings_from_page(at);
+    assert(flash.settings.pattern == FEED_PATTERN_EXPRESSED && flash.settings.formula_type == FEED_TYPE_LIQUID);
+    assert(flash.record_keys == FEED_KEY_DEFAULTS);
+    return_home(at);
+    press(BSP_BTN_OK, false, at);
+    assert(feeding_latest(&flash)->type == FEED_TYPE_EXPRESSED && feeding_latest(&flash)->ml == 65);
+    enter_settings_group(SETTINGS_KEYS, at);
+    s_focus = SET_RECOMMEND;
+    press(BSP_BTN_OK, false, at);
+    assert(feeding_key_type(s_record_keys, FEED_DOWN) == FEED_TYPE_EXPRESSED && flash.record_keys == FEED_KEY_DEFAULTS);
+    press(BSP_BTN_OK, true, at);
+    select_editor_exit(EDIT_EXIT_DISCARD, at);
+    assert(s_settings_group == SETTINGS_FEEDING && s_record_keys == FEED_KEY_DEFAULTS);
+    enter_settings_group(SETTINGS_PROFILE, at);
+    adjust_settings(-1, -1);
+    assert(s_settings.pattern == FEED_PATTERN_MIXED);
+    s_focus = SET_DEFAULT_TYPE;
+    adjust_settings(-1, -1);
+    adjust_settings(-1, -1);
+    assert(s_prefs.mixed_type == FEED_TYPE_MIXED);
+    save_settings_from_page(at);
+    return_home(at);
+    press(BSP_BTN_OK, false, at);
+    assert(flash.count == 4 && feeding_latest(&flash)->type == FEED_TYPE_MIXED && !feeding_latest(&flash)->ml);
+    assert(feeding_record_at(&flash, 3)->ml == 85 && feeding_record_at(&flash, 3)->type == FEED_TYPE_LIQUID);
+}
+
+static void profile_schedule(void)
+{
+    const int64_t second = 1000000;
+    int64_t at = fake_now + second;
+    uint32_t stamp;
+    assert(movement_date_encode((movement_date_t){2026, 12, 10, 8, 18, 0}, &stamp));
+    for (unsigned scenario = 0; scenario < 3; ++scenario) {
+        feeding_defaults(&s_data);
+        s_data.birth.birth_day = stamp / MOVEMENT_DAY - 35;
+        s_data.birth.birth_minute = 1;
+        s_data.birth.interval_mode = FEED_INTERVAL_AUTO_FORMULA;
+        s_data.settings.interval_min = 150;
+        assert(feeding_append(&s_data, (feeding_record_t){.stamp = stamp, .type = FEED_TYPE_POWDER, .ml = 100}));
+        assert(apply_clock((movement_clock_sample_t){stamp + 3600, at}, at));
+        uint32_t due = stamp + 180 * 60;
+        assert(s_alarm.armed && s_alarm.due == due);
+        enter_settings_group(SETTINGS_PROFILE, at);
+        adjust_settings(1, 1);
+        save_settings_from_page(at);
+        render();
+        assert(s_page == PAGE_SCHEDULE && s_focus == SCHEDULE_BACK && !strcmp(view.rows[0].value, "保留 11:18"));
+        assert(!strcmp(view.rows[1].value, "暂停提醒"));
+        press(BSP_BTN_OK, false, at);
+        assert(s_page == PAGE_SETTINGS_GROUP && settings_changed() && flash.settings.pattern == FEED_PATTERN_FORMULA);
+        return_home(at);
+        select_editor_exit(EDIT_EXIT_SAVE, at);
+        assert(s_page == PAGE_SCHEDULE && s_focus == SCHEDULE_BACK);
+        if (scenario == 1) {
+            press(BSP_BTN_UP, false, at);
+            press(BSP_BTN_OK, false, at);
+            assert(s_schedule.fallback && !s_settings.use_fixed_fallback);
+        } else if (scenario == 2) {
+            // A feed logged during the preview must survive the subsequent profile save.
+            at += 7200 * second;
+            assert(poll_alarm(at) && s_attention);
+            acknowledge();
+            s_alarm_prompt = FEED_ALARM_PROMPT_RECORD;
+            record_now(FEED_TYPE_UNKNOWN, at, at);
+            assert(s_page == PAGE_SCHEDULE && flash.count == 2);
+            due += 180 * 60;
+        }
+        s_focus = SCHEDULE_SAVE;
+        fail_save = true;
+        press(BSP_BTN_OK, false, at);
+        assert(s_page == PAGE_SCHEDULE && s_alarm.due == due && flash.settings.pattern == FEED_PATTERN_FORMULA);
+        fail_save = false;
+        press(BSP_BTN_OK, false, at);
+        assert(s_page == PAGE_HOME && flash.settings.pattern == FEED_PATTERN_MIXED);
+        assert(flash.retained.due == due && s_alarm.armed && s_alarm.due == due);
+        assert(flash.count == (scenario == 2 ? 2 : 1));
+        s_alarm = (feeding_alarm_t){0};
+        s_data = flash;
+        rebase_alarm(at);
+        assert(s_alarm.armed && s_alarm.due == due);
+        enter_settings_group(SETTINGS_REMINDER, at);
+        s_focus = SET_VOLUME;
+        adjust_settings(1, 1);
+        save_settings_from_page(at);
+        assert(s_alarm.due == due);
+        return_home(at);
+        at += 90 * second;
+        poll_alarm(at);
+        press(BSP_BTN_OK, false, at);
+        assert(!flash.retained.record_id && feeding_latest(&flash)->type == FEED_TYPE_EXPRESSED);
+        assert(s_alarm.due == (scenario == 1 ? s_now + 150 * 60 : 0));
+        if (scenario == 0) {
+            enter_settings_group(SETTINGS_PROFILE, at);
+            adjust_settings(-1, -1);
+            save_settings_from_page(at);
+            assert(s_page == PAGE_SCHEDULE);
+            s_focus = SCHEDULE_SAVE;
+            press(BSP_BTN_OK, false, at);
+            assert(!s_alarm.due && flash.retained.record_id && !flash.retained.due);
+            return_home(at);
+            at += 90 * second;
+            poll_alarm(at);
+            press(BSP_BTN_OK, false, at);
+            assert(s_alarm.due == s_now + 180 * 60);
+        }
+    }
 }
 
 static void home_trend_shortcuts(void)
@@ -1155,7 +1317,9 @@ static void newborn_transition(void)
     assert(feeding_birth_stamp(flash.birth) == birth);
     render();
     assert(strcmp(setting_row(SET_BIRTH)->value, "12/10 23:15") == 0);
-    assert(strcmp(setting_row(SET_AMOUNT_MODE)->value, "按龄 · 5 mL") == 0);
+    enter_settings_group(SETTINGS_PREFILL, at);
+    render();
+    assert(strcmp(setting_row(SET_POWDER)->value, "按龄 5 mL") == 0);
     assert(!settings_changed());
 
     int64_t midnight_at = at + 15 * 60 * second;
@@ -1186,7 +1350,9 @@ static void newborn_transition(void)
     assert(strcmp(view.subtitle, "1日龄") == 0 && view.guide == FEED_GUIDE_FORMULA_SECOND_DAY);
     enter_settings_group(SETTINGS_FEEDING, day_one);
     render();
-    assert(strcmp(setting_row(SET_AMOUNT_MODE)->value, "按龄 · 10 mL") == 0);
+    enter_settings_group(SETTINGS_PREFILL, day_one);
+    render();
+    assert(strcmp(setting_row(SET_POWDER)->value, "按龄 10 mL") == 0);
     go(PAGE_HOME, 0);
     poll_alarm(day_one + 60 * second);
     press(BSP_BTN_OK, false, day_one + 60 * second);
@@ -1232,7 +1398,7 @@ static void record_confirmation(void)
     feeding_defaults(&s_data);
     s_data.record_keys = feeding_key_set(s_data.record_keys, FEED_CENTER, FEED_TYPE_UNKNOWN);
     s_data.settings.pattern = FEED_PATTERN_MIXED;
-    s_data.settings.default_ml = 120;
+    s_data.prefs.ml[0] = 120;
     assert(apply_clock((movement_clock_sample_t){stamp, at}, at));
     go(PAGE_HOME, 0);
     press(BSP_BTN_OK, false, at);
@@ -1277,11 +1443,11 @@ static void edit_after_clock_setup(void)
     s_data.record_keys = feeding_key_set(s_data.record_keys, FEED_CENTER, FEED_TYPE_UNKNOWN);
     s_data.birth_guide_done = 1;
     s_data.settings.pattern = FEED_PATTERN_MIXED;
-    s_data.settings.default_ml = 120;
+    s_data.prefs.ml[0] = 120;
     assert(apply_clock((movement_clock_sample_t){stamp, at}, at));
     go(PAGE_HOME, 0);
     press(BSP_BTN_OK, false, at);
-    assert(flash.count == 1 && feeding_latest(&flash)->type == FEED_TYPE_MIXED);
+    assert(flash.count == 1 && feeding_latest(&flash)->type == FEED_TYPE_EXPRESSED);
     assert(feeding_latest(&flash)->ml == 120 && !feeding_latest(&flash)->edited_at);
     open_history(PAGE_TODAY);
     render();
@@ -1462,7 +1628,10 @@ static void unified_feeding_settings(void)
     save_settings_from_page(at);
     enter_settings_group(SETTINGS_FEEDING, at);
     render();
-    assert(strcmp(setting_row(SET_AMOUNT_MODE)->value, "按龄 · 90 mL") == 0);
+    enter_settings_group(SETTINGS_PREFILL, at);
+    render();
+    assert(strcmp(setting_row(SET_POWDER)->value, "按龄 90 mL") == 0);
+    press(BSP_BTN_OK, true, at);
     s_focus = SET_PREPARATION;
     press(BSP_BTN_OK, false, at);
     assert(s_page == PAGE_PREPARATION && s_focus == PREP_WATER);
@@ -1506,9 +1675,15 @@ static void preparation_saves_without_clock_or_parent_save(void)
     flash = s_data;
 
     enter_settings_group(SETTINGS_FEEDING, at);
-    s_focus = SET_AMOUNT_MODE;
+    enter_settings_group(SETTINGS_PREFILL, at);
+    s_focus = SET_POWDER;
     press(BSP_BTN_OK, false, at);
-    assert(s_use_fixed_ml && !s_settings.default_ml && settings_changed());
+    assert(s_prefs.ml[1] == FIXED_UNSET && settings_changed());
+    save_settings_from_page(at);
+    assert(s_focus == SET_POWDER_ML && !strcmp(s_notice, "请填写固定奶量"));
+    press(BSP_BTN_OK, true, at);
+    select_editor_exit(EDIT_EXIT_DISCARD, at);
+    assert(s_settings_group == SETTINGS_FEEDING && !settings_changed());
     s_focus = SET_PREPARATION;
     press(BSP_BTN_OK, false, at);
     render();
@@ -1532,15 +1707,13 @@ static void preparation_saves_without_clock_or_parent_save(void)
     fail_save = false;
     press(BSP_BTN_OK, false, at);
     assert(s_page == PAGE_SETTINGS_GROUP && s_focus == SET_PREPARATION);
-    assert(!strcmp(s_notice, "设置已保存") && settings_changed());
-    assert(flash.count == 1 && flash.preparation_configured && !flash.settings.default_ml);
+    assert(!strcmp(s_notice, "设置已保存") && !settings_changed());
+    assert(flash.count == 1 && flash.preparation_configured && flash.prefs.ml[1] == FEED_PREFILL_AGE);
     assert(saved_preparation()->water_c == 40 && saved_preparation()->status == FEED_PLAN_PENDING);
     render();
     assert(!strcmp(setting_row(SET_PREPARATION)->value, "40 °C · 已保存"));
 
     return_home(at);
-    s_focus = EDIT_EXIT_DISCARD;
-    press(BSP_BTN_OK, false, at);
     assert(s_page == PAGE_HOME && flash.preparation_configured);
     go(PAGE_REFERENCE, FEED_REF_PREPARATION);
     render();
@@ -1722,7 +1895,7 @@ static void alarm_key_flow_while_editing(bool retry)
     feeding_defaults(&s_data);
     s_data.settings.enabled = 1;
     s_data.settings.interval_min = 5;
-    s_data.settings.default_ml = 120;
+    s_data.prefs.ml[1] = 120;
     assert(feeding_append(&s_data, (feeding_record_t){.stamp = stamp, .ml = 100}));
     assert(apply_clock((movement_clock_sample_t){stamp, at}, at));
     const feeding_record_t *original = feeding_latest(&flash);
@@ -2103,12 +2276,14 @@ int main(void)
     confirm_birth_time(fake_now);
     assert(s_page == PAGE_SETTINGS_GROUP && s_birth.birth_day && flash.birth.birth_day);
     render();
-    assert(strcmp(setting_row(SET_PATTERN)->name, "常用喂养方式") == 0);
+    assert(strcmp(setting_row(SET_PROFILE)->name, "喂养方式") == 0);
     assert(strcmp(setting_row(SET_BIRTH)->value, "11/08 00:00") == 0);
-    assert(strcmp(setting_row(SET_PATTERN)->value, "纯配方") == 0);
+    assert(strcmp(setting_row(SET_PROFILE)->value, "纯配方") == 0);
     assert(s_settings.formula_type == FEED_TYPE_POWDER);
-    assert(strcmp(setting_row(SET_AMOUNT_MODE)->value, "按龄 · 暂留空") == 0);
-    assert(!setting_row(SET_DEFAULT_ML));
+    enter_settings_group(SETTINGS_PREFILL, fake_now);
+    render();
+    assert(strcmp(setting_row(SET_POWDER)->value, "按龄留空") == 0);
+    assert(!setting_row(SET_POWDER_ML));
     enter_settings_group(SETTINGS_REMINDER, fake_now);
     s_focus = SET_INTERVAL_MODE;
     press(BSP_BTN_OK, false, fake_now);
@@ -2159,26 +2334,30 @@ int main(void)
     enter_settings_group(SETTINGS_FEEDING, midnight_at);
     render();
     assert(strcmp(setting_row(SET_BIRTH)->value, "11/08 00:00") == 0);
-    assert(strcmp(setting_row(SET_AMOUNT_MODE)->value, "按龄 · 90 mL") == 0);
-    s_focus = SET_AMOUNT_MODE;
+    enter_settings_group(SETTINGS_PREFILL, midnight_at);
+    render();
+    assert(strcmp(setting_row(SET_POWDER)->value, "按龄 90 mL") == 0);
+    s_focus = SET_POWDER;
     press(BSP_BTN_OK, false, midnight_at);
     press(BSP_BTN_DOWN, false, midnight_at);
-    assert(s_focus == SET_DEFAULT_ML);
+    assert(s_focus == SET_POWDER_ML);
     press(BSP_BTN_OK, false, midnight_at);
     press(BSP_BTN_UP, false, midnight_at);
-    assert(s_settings.default_ml == 91 && !flash.settings.default_ml);
+    assert(s_prefs.ml[1] == 91 && flash.prefs.ml[1] == FEED_PREFILL_AGE);
     press(BSP_BTN_OK, false, midnight_at);
     save_settings_from_page(midnight_at);
-    assert(flash.settings.default_ml == 91);
-    uint16_t saved_default_ml = flash.settings.default_ml;
+    assert(flash.prefs.ml[1] == 91);
+    uint16_t saved_default_ml = flash.prefs.ml[1];
     press(BSP_BTN_OK, false, midnight_at);
     feeding_birth_settings_t saved_birth = flash.birth;
-    s_focus = SET_AMOUNT_MODE;
+    s_focus = SET_POWDER;
     press(BSP_BTN_OK, false, midnight_at);
     render();
-    assert(!s_settings.default_ml && !setting_row(SET_DEFAULT_ML));
+    assert(!s_prefs.ml[1] && !setting_row(SET_POWDER_ML));
     press(BSP_BTN_OK, false, midnight_at);
-    assert(s_settings.default_ml == saved_default_ml && !settings_changed());
+    press(BSP_BTN_OK, false, midnight_at);
+    assert(s_prefs.ml[1] == saved_default_ml && !settings_changed());
+    press(BSP_BTN_OK, true, midnight_at);
     s_focus = SET_BIRTH;
     press(BSP_BTN_OK, false, midnight_at);
     s_focus = DATE_CLEAR;
@@ -2196,7 +2375,7 @@ int main(void)
     feeding_defaults(&s_data);
     s_data.settings.enabled = 0;
     s_data.birth = saved_birth;
-    s_data.settings.default_ml = saved_default_ml;
+    s_data.prefs.ml[1] = saved_default_ml;
     s_data.settings.pattern = FEED_PATTERN_FORMULA;
     s_data.settings.formula_type = FEED_TYPE_POWDER;
     assert(apply_clock((movement_clock_sample_t){before_month_one, midnight_at}, midnight_at));
@@ -2259,7 +2438,7 @@ int main(void)
     press(BSP_BTN_OK, false, clear_at);
     assert(s_page == PAGE_SETTINGS_GROUP && !s_data.count && !flash.count && !s_alarm.armed && !s_alarm.due);
     assert(flash.birth.birth_day == saved_birth.birth_day);
-    assert(flash.settings.default_ml == saved_default_ml);
+    assert(flash.prefs.ml[1] == saved_default_ml);
     assert(flash.plans[0].min_ml == 90 && flash.settings.enabled && !flash.settings.dark);
     assert(!flash.settings.first_at && !flash.next_settled && !flash.settled[0] && flash.clock_seed);
     press(BSP_BTN_OK, false, clear_at);
@@ -2370,6 +2549,8 @@ int main(void)
     display_settings();
     settings_exit_and_phone_clock();
     home_record_shortcuts();
+    profile_and_prefill();
+    profile_schedule();
     home_trend_shortcuts();
     week_navigation();
     record_exit_confirmation();
