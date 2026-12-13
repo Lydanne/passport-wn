@@ -2,7 +2,12 @@
 
 #include "feeding_model.h"
 
-enum { FEED_UI_MAX_ROWS = 11, FEED_UI_RECORDS_PER_PAGE = 6, FEED_UI_OPTIONS_PER_PAGE = 7 };
+enum {
+    FEED_UI_MAX_ROWS = 11,
+    FEED_UI_RECORDS_PER_PAGE = 6,
+    FEED_UI_OPTIONS_PER_PAGE = 7,
+    FEED_UI_SETTINGS_PER_PAGE = 9,
+};
 
 typedef enum {
     FEED_UI_HOME, FEED_UI_LIST, FEED_UI_WEEK, FEED_UI_HOURS, FEED_UI_REFERENCE,
@@ -53,6 +58,7 @@ typedef struct {
     unsigned focus, row_count;
     unsigned page_number, page_count;
     bool editing, hints_below, noise_playing;
+    bool settings_list, dirty;
     feeding_ui_row_t rows[FEED_UI_MAX_ROWS];
     const feeding_trend_t *trend;
     const char *filter;
@@ -67,6 +73,11 @@ typedef struct {
     unsigned reference_type, reference_month;
     bool powdered, reference_age_known;
 } feeding_view_t;
+
+static inline unsigned feeding_ui_page_size(const feeding_view_t *view)
+{
+    return view->settings_list ? FEED_UI_SETTINGS_PER_PAGE : FEED_UI_OPTIONS_PER_PAGE;
+}
 
 void feeding_ui_draw(const feeding_view_t *view);
 const char *feeding_ui_type(unsigned type);

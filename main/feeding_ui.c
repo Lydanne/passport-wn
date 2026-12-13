@@ -127,7 +127,13 @@ static bool reminder_controls_active(const feeding_view_t *view)
 
 static void footer(const feeding_view_t *view)
 {
-    center(10, 270, 220, &feeding_font_16, accent, view->notice ? view->notice : "");
+    // The ninth row ends at y=263. Reserve the last two lines for help and controls.
+    const char *hint = view->settings_list ? view->subtitle : NULL;
+    if (view->settings_list && view->subtitle_detail && view->row_count < FEED_UI_SETTINGS_PER_PAGE) {
+        center(10, 246, 220, &feeding_font_16, muted, view->subtitle_detail);
+    }
+    center(10, 270, 220, &feeding_font_16, view->notice ? accent : muted,
+           view->notice ? view->notice : hint ? hint : "");
     if (!reminder_controls_active(view)) {
         center(10, 294, 220, &feeding_font_16, ink, view->footer ? view->footer : "");
     }
@@ -166,6 +172,10 @@ static void title(const feeding_view_t *view)
     } else {
         block(s_screen, 18, 13, 19, 3, 1, gold);
         text_at(s_screen, 17, 20, 206, &feeding_font_24, ink, LV_TEXT_ALIGN_LEFT, view->title);
+        if (view->dirty) {
+            int x = 17 + label_width(view->title, &feeding_font_24) + 7;
+            block(s_screen, x, 30, 8, 8, 4, gold);
+        }
     }
     if (!view->hints_below) {
         small(18, 54, 204, muted, view->subtitle ? view->subtitle : "");
@@ -589,18 +599,22 @@ static void draw_list(const feeding_view_t *view, lv_obj_t **live_values)
 {
     title(view);
     enum { text_left = 23, text_right = 219, value_gap = 8 };
-    const bool compact = view->row_count > 4 || view->page_count > 1;
+    const bool compact = view->settings_list || view->row_count > 4 || view->page_count > 1;
     // History is already sliced into six records. Options keep a global focus across pages.
-    unsigned first = view->focus < view->row_count
-        ? view->focus / FEED_UI_OPTIONS_PER_PAGE * FEED_UI_OPTIONS_PER_PAGE : 0;
-    unsigned visible = LV_MIN(view->row_count - first, FEED_UI_OPTIONS_PER_PAGE);
+    unsigned per_page = feeding_ui_page_size(view);
+    unsigned first = view->focus < view->row_count ? view->focus / per_page * per_page : 0;
+    unsigned visible = LV_MIN(view->row_count - first, per_page);
     int row_height = compact ? 26 : 40;
     int row_step = row_height + (compact ? 3 : 5);
     int top = view->subtitle_detail ? 94 : compact ? 78 : 82;
-    if (view->hints_below && visible) {
+    if (view->settings_list) {
+        top = 50;
+        row_step = 24;
+        row_height = 22;
+    } else if (view->hints_below && visible) {
         // Leave two lines for hints, then the notification and key guide at y=270 and 294.
         top = 55;
-        row_step = LV_MIN(44, 168 / (int)LV_MIN(view->row_count, FEED_UI_OPTIONS_PER_PAGE));
+        row_step = LV_MIN(44, 168 / (int)LV_MIN(view->row_count, per_page));
         row_height = row_step - (compact ? 2 : 4);
     }
     const int line_height = lv_font_get_line_height(&feeding_font_16);
@@ -639,7 +653,7 @@ static void draw_list(const feeding_view_t *view, lv_obj_t **live_values)
         }
         lv_obj_set_height(small(x, text_y, name_width, ink, entry->name), line_height);
     }
-    if (view->hints_below && view->subtitle) {
+    if (!view->settings_list && view->hints_below && view->subtitle) {
         int hint_y = top + row_step * (int)visible + 5;
         small(18, hint_y, 204, muted, view->subtitle);
         if (view->subtitle_detail) {

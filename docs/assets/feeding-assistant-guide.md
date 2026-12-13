@@ -12,7 +12,7 @@ the device hotspot for clock sync or file transfer.
    `Passport-WN-…` hotspot. It is available for about 60 seconds. The sign-in
    page sends the phone's local time. Open `http://192.168.4.1` if it does not appear automatically.
 2. The hotspot closes after sync. After the first clock setup, enter the birth
-   time, choose Save Settings, and check and save the full timestamp on the review page.
+   time, hold OK, check the full timestamp and choose Save and Exit.
    This sets the age, feeding references, and age-based volume. You can fill it
    in later under Settings → Baby and Records. If the hotspot times out before
    sync, press OK on Home and choose Auto Sync to reopen it.
@@ -55,7 +55,7 @@ The app rendered these screens with sample data.
 | Press Down | By default, log powdered formula. |
 | Hold Up | Open Seven Days, starting with the seven days ending today. Press Up or Down to choose a day within the week. Hold Up for the previous week or Down for the next week. Press OK for the selected day's hourly trend, then again for its records. |
 | Hold Down | Open Today to see feeds by hour. Press OK to open today's log. |
-| Hold OK | Open the menu. Undo Latest Feed is first. Press Up to jump to Settings at the end. |
+| Hold OK | Open the menu. Undo Latest is first. Press Up to jump to Settings at the end. |
 
 On subpages, hold OK for about half a second and release to go back. Hold
 it for 1.5 seconds to go home. Only unsaved changes trigger an exit prompt.
@@ -102,20 +102,22 @@ flowchart TD
 
 ![Home shortcut, review and confirmation on Home](feeding-assistant/quick-review.png)
 
-- Undo Latest Feed removes the most recently saved or imported entry. Check
-  its time before confirming. In Settings → Device and Data, Clear Records shows the total
+- Undo Latest targets the most recently saved or imported entry. Review its timestamp, type and volume. If the feed was more than 10 minutes ago, the device asks again with Cancel selected. It also asks again if the clock is unset or the entry is in the future.
+- Open feed details from the log or the Home shortcut and choose Delete Record. The confirmation shows the saved entry and defaults to Cancel. Confirm Delete removes just that entry and recalculates reminders. Cancel keeps any unsaved edits.
+- When editing a feed time, the clock, birth time or the first reminder, press OK on a field. Tap Up or Down for one step or hold to scroll continuously. Release to stop and press OK to finish editing the field.
+- In Settings → Device and Data, Clear Records shows the total
   before confirmation. Clearing the log cancels scheduled reminders and keeps
   settings such as the date of birth and feeding preferences.
 
 ## Saving settings
 
 Under Settings, choose Baby and Records, Feeding Reminders, or Device and Data.
-Each row shows its current value on the right. Settings show up to seven items per page, with hints below the options. Press Up on the first item to jump to the last, or Down on the last to return to the first. Open Birth Time to see and edit
+Each row shows its current value on the right. Compact lists fit up to nine settings. The second-to-last line explains the selected item. The last line shows the controls. Press Up on the first item to jump to the last, or Down on the last to return to the first. Open Birth Time to see and edit
 the full date and time. Once entered, the baby's age appears on Home.
 
 ![Feeding mode, button assignments, prefills, reminder preview and duplicate hint](feeding-assistant/feeding-modes.png)
 
-1. In Baby and Records → Birth Time, enter the date and time. Choose Save Settings, review the timestamp and save.
+1. In Baby and Records → Birth Time, enter the date and time. Hold OK, review the timestamp and choose Save and Exit. To accept a suggested first value as shown, press OK twice on Minutes.
 2. Under Baby and Records, open and save each page separately.
 
    - **Feeding Mode**. Press OK to edit and Up or Down to select the daily pattern. Breastfeeding defaults to direct nursing or expressed milk. Formula feeding follows the selected product. For mixed feeding, choose the most frequent entry type. A single feed combining different types counts once. Special feeding disables age-based references. Formula Preparation appears only for powdered formula without special feeding.
@@ -123,15 +125,15 @@ the full date and time. Once entered, the baby's age appears on Home.
    - **Volume Prefill**. Press OK to cycle through blank, recent and fixed. Powdered and ready-to-feed formula also support age-based amounts, left blank when unavailable. For fixed amounts, edit the next row from 1 to 999 mL. Hold Up or Down for faster changes. Each entry uses its own type's setting. Nursing and combined feeds stay blank. Updates transfer an old fixed amount only to an identifiable bottle type.
 
    When a feeding mode change affects age-based reminders, check the current reminder and the next entry before saving. If no age-based interval applies, press OK on the second row to switch between pausing and using the fallback. Confirm Save preserves the existing deadline across restarts after clock sync. The new rule starts with the next feed. Past entries stay unchanged.
-3. Choose Save Settings to apply edits on the current page. Holding OK returns directly if values are unchanged or restored.
-   With pending edits, it offers Continue Editing, Save and Exit, or Exit Without Saving. A
+3. A yellow dot beside the title marks unsaved edits on this page. Hold OK to choose Continue Editing, Save and Exit, or Exit Without Saving.
+   If values are unchanged or restored, the dot disappears and holding OK returns directly. A
    subpage can save its own edits while its parent has a draft. If both have
    pending edits when you go Home, the device asks about each page in turn.
 4. Under Settings → Device and Data → Clock Setup, choose Auto Sync. Join the
    hotspot shown on the device and open its sign-in page or visit
    `http://192.168.4.1`. The device saves the phone's local time automatically,
    closes the hotspot and returns to the previous page without confirmation.
-   You can also edit the date and time directly on that page and save.
+   After manual adjustments, hold OK and choose Save and Exit.
 
 ## Age reference and recent habits
 
@@ -155,8 +157,7 @@ noise have separate volume controls.
 ## Display and power saving
 
 Under Settings → Device and Data, select Brightness or Screen Timeout. Press OK
-to edit, adjust with Up or Down, then press OK again. Choose Save Settings on
-the second page or hold OK and choose Save and Exit.
+to edit, adjust with Up or Down, then press OK again. Hold OK and choose Save and Exit.
 
 - Brightness ranges from 10% to 100% in 5% steps, with a live preview.
   Choose a timeout of 15, 30 or 45 seconds, or 1, 2 or 5 minutes. By default,
@@ -166,6 +167,7 @@ the second page or hold OK and choose Save and Exit.
   turn the screen off after 15 seconds. The rows show the effective values.
   Turn Power Saving off to restore manual values. Exit Without Saving restores
   the last saved settings.
+- The one-minute timer starts when the screen turns fully off. Wake sooner to resume the same page. After a minute the device returns Home without lighting the screen. Pending edits prompt for a decision on wake. A failed feed save keeps its retry action.
 - Feeding reminders and white noise continue as usual. While the phone clock
   or data management hotspot is open, the display stays dim so you can read
   the connection details.
@@ -217,7 +219,7 @@ a mode in Feeding Reminders and save it.
 
 Hold OK on Home and choose White Noise. Select Volume or Timer, press OK to edit, adjust with Up or Down and press OK to finish. Adjusting volume during playback keeps the countdown running. Select Stop and press OK to stop.
 
-Each visit starts at 15 minutes and 15% volume. Choose 15, 30, 45 or 60 minutes and 15%, 20% or 25% volume independently of reminders. Keep the device away from the baby and try the lowest volume first. Playback continues with the screen off. Press any button to wake the screen. Holding OK to exit, timer expiry or a feeding reminder stops playback without automatic restart.
+When playback is idle, the defaults are 15 minutes and 15% volume. Choose 15, 30, 45 or 60 minutes and 15%, 20% or 25% volume independently of reminders. Keep the device away from the baby and try the lowest volume first. Playback continues when the screen turns off and the device returns Home automatically. Reopen White Noise to check the remaining time, change the volume or stop playback. Recording and duplicate-protection cues stay silent during playback. Holding OK to leave the White Noise page, timer expiry or a feeding reminder stops playback without automatic restart.
 
 ## Feeding references
 
@@ -235,7 +237,7 @@ The CDC supplies early formula timing. Westmead Hospital supplies the first-week
 
 1. For powdered formula, open Settings → Baby and Records → Formula Preparation.
    Press OK on the mixing water temperature and adjust it with Up or Down.
-   Press OK to finish, then choose Save Settings. You can save
+   Press OK to finish, then hold OK and choose Save and Exit. You can save
    before setting the birth time or the clock.
 2. Formula Guidance defaults to Save Temperature Only. After checking the product
    instructions and applicable guidance, choose a WHO, Chinese consumer guidance,
@@ -327,7 +329,14 @@ flashing the corresponding build.
 | --- | --- |
 | Set the clock for the first time with the phone, manually, or through Data Management | The birth-time guide appears. Data Management shows the guide after closing the hotspot. Saving or skipping returns to where clock setup started. |
 | Choose Auto Sync in Clock Setup, connect the phone and open the page | Local time is saved automatically and the hotspot closes. A failed save keeps the previous clock and offers a retry. |
+| In Device and Data, with recording sounds on, switch the theme and then switch back | All nine items fit. The selected hint appears just above the controls. The yellow dot disappears when all values are restored and leaving requires no confirmation. |
 | Change an item in a settings group, save a different item in a subpage, then leave the group | The subpage saves separately. The exit prompt lets you save or discard the group's pending edit. |
+| Undo entries exactly 10 minutes and 10 minutes 1 second old | Only the older entry requires another confirmation. Cancel is selected by default and keeps the entry and reminder intact. |
+| Delete one of several feeds with identical timestamps on the second filtered page | Cancel first, then confirm. Only the selected feed disappears. The filter remains active and focus stays on a valid row. |
+| Hold Up and Down while editing each of the four date and time selectors | Year, month, day, hour and minute advance one step at a time until release. |
+| Wake a trend page after 59 seconds and again after 60 seconds of screen-off time | The first wake resumes the page. The second shows Home. The timeout keeps the display off and the wake button does not log a feed. |
+| Leave unsaved settings or feed changes with the display off for a minute | On wake, the device asks about the edits with Continue Editing selected. |
+| Play white noise and wake after one minute with the screen off | Home appears and audio continues. Reopen White Noise to check the remaining time or stop it. |
 | Save 65% brightness and a two-minute timeout. Enable Power Saving, save, restart and sync the clock. | The screen shows 30% and 15 seconds. It dims after 5 seconds and turns off after 15. Wake it and disable Power Saving to restore 65% and two minutes. |
 | Press OK on the lit home screen to save a first feed on a new device | The entry uses powdered formula by default, and the next reminder countdown starts. |
 | Save a birth time and check Home across midnight and 24 hours after birth | Home keeps showing hours at midnight. At 24 hours it shows one completed day, and the reference and default volume change together. |

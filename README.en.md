@@ -28,7 +28,7 @@ updates the baby's age and feeding references. Under Settings → Baby and Recor
    and a short gray line marks the previous day's count. Today compares
    through the current time. The filter carries through to the log. Hold OK on Home to open the menu. Under
    Settings → Device and Data → Clock Setup, Auto Sync saves the phone's local time without confirmation.
-   Save Settings applies the current page's edits.
+   A yellow dot beside the title marks unsaved settings. Hold OK to save or discard changes.
 5. Choose Data Management from the main menu. Join the open hotspot shown on
    the device and use the sign-in page or the [device page](http://192.168.4.1)
    to add, filter, edit or delete entries, or transfer `.wnbak` backups. The Data
@@ -36,7 +36,7 @@ updates the baby's age and feeding references. Under Settings → Baby and Recor
    to turn off the hotspot when done.
 6. Hold OK on Home and choose White Noise. Select Volume or Timer, press OK to edit, adjust with Up or Down and press OK to finish. Adjusting volume during playback keeps the countdown running. Select Stop and press OK to stop.
 
-Under Settings → Device and Data, adjust brightness and screen timeout or enable [Power Saving](docs/assets/feeding-assistant-guide.md#display-and-power-saving) to adjust both automatically.
+Under Settings → Device and Data, adjust brightness and screen timeout or enable [Power Saving](docs/assets/feeding-assistant-guide.md#display-and-power-saving) to adjust both automatically. After one minute with the screen off, the device returns Home without lighting the screen. If there are unsaved changes, the device asks about them when you wake it.
 
 [Illustrated user guide](docs/assets/feeding-assistant-guide.md) · [Development prompt](docs/assets/feeding-assistant-prompt.md)
 
