@@ -12,6 +12,10 @@
 
 ## Unreleased
 
+## v0.9.0-passport-wn - 2026-12-13
+
+[简体中文](CHANGELOG.zh_CN.md#v090-passport-wn---2026-12-13)
+
 ## v0.8.0-passport-wn - 2026-12-12
 
 - Home highlights the next countdown when reminders are on and time since the last feed when they are off. Check the date, time, baby's age and today's count, with prefills clearly distinguished from confirmed amounts.
