@@ -793,8 +793,9 @@ void feeding_trend(const feeding_data_t *data, int end_day, bool week, unsigned 
         }
         unsigned sample = elapsed / (out->duration / out->samples);
         add_observation(current ? &out->actual : &out->previous, r, sample, volume);
+        unsigned bin = elapsed / (out->duration / out->bins);
         if (current) {
-            ++out->bars[elapsed / (out->duration / out->bins)];
+            ++out->bars[bin];
             if (week && (!out->current || day < today) && (r->flags & FEED_RECORD_AMOUNT_CONFIRMED)) {
                 out->daily_ml += r->ml;
                 if (!measured[offset]) {
@@ -804,6 +805,8 @@ void feeding_trend(const feeding_data_t *data, int end_day, bool week, unsigned 
             }
             pending |= unverified || unmeasured;
             unsupported |= volume && !bottle_type(r->type);
+        } else {
+            ++out->previous_bars[bin];
         }
     }
     for (int i = 0; i < span; ++i) {
@@ -817,8 +820,10 @@ void feeding_trend(const feeding_data_t *data, int end_day, bool week, unsigned 
     // completed date before comparing or projecting an entire week.
     unsigned complete = out->actual.days - (out->current && logged[2 * span - 1]);
     bool gaps = week && complete < (unsigned)span - out->current;
-    out->comparable = clock_ready && end_day <= today && out->previous.total &&
-                      !gaps && (!week || out->previous.days == 7);
+    // Feed counts remain comparable even without confirmed amounts.
+    out->counts_comparable = clock_ready && end_day <= today && out->previous.count &&
+                             !gaps && (!week || out->previous.days == 7);
+    out->comparable = out->counts_comparable && out->previous.total;
     if (!out->current) {
         return;
     }

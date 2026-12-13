@@ -21,10 +21,12 @@ updates the baby's age and feeding references. Under Settings → Baby and Recor
 4. On Home, hold Up for Seven Days. Press Up or Down to choose a day, or hold
    either to switch weeks. Press OK for the selected day's hourly chart,
    then press OK again for its records, six per page. Hold Down on Home to
-   go directly to Today's Trend. Tap Up to switch between volume and count,
-   or Down to filter by feeding type. Gold shows cumulative totals, gray the
-   previous period and dashes the estimate. Short bars count feeds per hour
-   or day. The filter carries through to the log. Hold OK on Home to open the menu. Under
+   go directly to Today's Trend. On a daily chart, tap Up or Down to cycle
+   through feeding types, or hold to change dates. Gold steps show cumulative
+   totals and dashes show estimates. Without confirmed volumes, feeds still
+   count. Each hour uses one bar. Gold shows the selected day's count
+   and a short gray line marks the previous day's count. Today compares
+   through the current time. The filter carries through to the log. Hold OK on Home to open the menu. Under
    Settings → Device and Data → Clock Setup, Auto Sync saves the phone's local time without confirmation.
    Save Settings applies the current page's edits.
 5. Choose Data Management from the main menu. Join the open hotspot shown on

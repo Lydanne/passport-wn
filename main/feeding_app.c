@@ -1877,14 +1877,20 @@ static void return_home(int64_t now)
     }
 }
 
+static unsigned filter_index(void)
+{
+    unsigned index = 0;
+    while (index < FEED_TYPE_COUNT && filters[index] != s_filter) {
+        ++index;
+    }
+    return index;
+}
+
 static void open_filter(void)
 {
     s_filter_before = s_filter;
     s_options_back = (page_position_t){s_page, s_focus};
-    s_filter_index = 0;
-    while (s_filter_index < FEED_TYPE_COUNT && filters[s_filter_index] != s_filter) {
-        ++s_filter_index;
-    }
+    s_filter_index = filter_index();
     s_filter_focus = true;
     s_notice = NULL;
 }
@@ -2375,10 +2381,10 @@ static void apply_action(input_t input, bool held, int64_t now)
                     open_hours(next);
                 }
             }
-        } else if (input.button == BSP_BTN_UP) {
-            s_trend_volume = !s_trend_volume;
         } else {
-            open_filter();
+            int direction = input.button == BSP_BTN_UP ? -1 : 1;
+            s_filter = filters[wrap(filter_index(), direction, 0, FEED_TYPE_COUNT)];
+            s_notice = NULL;
         }
         return;
     }
@@ -3159,6 +3165,18 @@ static void view_history(feeding_view_t *view, char date_title[32], char summary
     }
 }
 
+static void load_trend(int day, bool week)
+{
+    // Fall back only for this view. Switching back to a measured bottle
+    // feed restores the preferred metric, including its forecast.
+    bool volume = s_trend_volume && (week || (s_filter != FEED_TYPE_NURSING && s_filter != FEED_TYPE_MIXED));
+    feeding_trend(&s_data, day, week, s_filter, volume, s_clock_ready, s_now, &s_trend);
+    if (!week && volume && !s_trend.actual.measured &&
+        (s_trend.actual.count || (s_trend.counts_comparable && !s_trend.previous.measured))) {
+        feeding_trend(&s_data, day, false, s_filter, false, s_clock_ready, s_now, &s_trend);
+    }
+}
+
 static void view_week(feeding_view_t *view, char range[48])
 {
     view->kind = FEED_UI_WEEK;
@@ -3186,7 +3204,7 @@ static void view_week(feeding_view_t *view, char range[48])
     feeding_week_filtered(&s_data, week.end, s_filter, view->week);
     view->footer = "上下选日 长按切周 OK查看";
     view_filter(view);
-    feeding_trend(&s_data, week.end, true, s_filter, s_trend_volume, s_clock_ready, s_now, &s_trend);
+    load_trend(week.end, true);
     view->trend = &s_trend;
 }
 
@@ -3208,10 +3226,10 @@ static void view_hours(feeding_view_t *view, char date[48], int day)
     movement_date_t selected = movement_date_decode((uint32_t)day * MOVEMENT_DAY);
     snprintf(date, 48, "%04d/%02d/%02d · 按小时", selected.year, selected.month, selected.day);
     view->subtitle = date;
-    view->footer = "上切换 下筛选 OK键记录";
+    view->footer = "上下筛选 长按换日 OK记录";
     view->hours = feeding_hours_filtered(&s_data, day, s_filter);
     view_filter(view);
-    feeding_trend(&s_data, day, false, s_filter, s_trend_volume, s_clock_ready, s_now, &s_trend);
+    load_trend(day, false);
     view->trend = &s_trend;
 }
 
@@ -3232,7 +3250,7 @@ static void view_trend_options(feeding_view_t *view, char detail[48])
     bool week = s_options_back.page == PAGE_WEEK;
     int day = week ? week_selection(0).end : s_options_back.page == PAGE_TODAY ? today_day() :
               s_options_back.page == PAGE_HISTORY ? s_history_day : s_hours_day;
-    feeding_trend(&s_data, day, week, s_filter, s_trend_volume, s_clock_ready, s_now, &s_trend);
+    load_trend(day, week);
     const feeding_series_t *a = &s_trend.actual;
     const char *const names[] = {"喂养方式", "总次数", "已确认量", "待确认量", "未填奶量", "次均奶量", "预测样本"};
     view->title = week ? "七日统计" : "当日统计";

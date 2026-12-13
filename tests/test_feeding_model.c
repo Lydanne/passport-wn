@@ -1,4 +1,5 @@
 #include "feeding_model.h"
+#include "feeding_trend_layout.h"
 #include "movement_clock.h"
 #include "movement_idle.h"
 
@@ -541,6 +542,31 @@ static void recent_statistics(void)
     assert(!feeding_daily_reference(&data.settings, age_in_month(6)).max_ml);
 }
 
+static void hourly_count_bars(void)
+{
+    feeding_bar_t empty = feeding_bar(0, 0, FEED_HOURLY_MIN_SCALE);
+    assert(!empty.fill && !empty.mark);
+    feeding_bar_t single = feeding_bar(1, 0, FEED_HOURLY_MIN_SCALE);
+    assert(single.fill == FEED_BAR_HEIGHT / 2 && !single.mark);
+    feeding_bar_t prior = feeding_bar(0, 1, FEED_HOURLY_MIN_SCALE);
+    assert(!prior.fill && prior.mark == single.fill);
+
+    // A mark at the top means equal counts, even in a dense import
+    // where the unrounded height difference is less than a pixel.
+    const unsigned peaks[] = {2, 3, 12, 24, 100, FEEDING_CAPACITY};
+    for (unsigned i = 0; i < sizeof(peaks) / sizeof(peaks[0]); ++i) {
+        unsigned peak = peaks[i];
+        for (unsigned n = 1; n <= peak; ++n) {
+            feeding_bar_t equal = feeding_bar(n, n, peak);
+            assert(equal.fill == equal.mark && equal.fill > 0 && equal.fill <= FEED_BAR_HEIGHT);
+            feeding_bar_t more = feeding_bar(n, n - 1, peak);
+            feeding_bar_t less = feeding_bar(n - 1, n, peak);
+            assert(more.fill > more.mark && more.fill <= FEED_BAR_HEIGHT);
+            assert(less.fill == more.mark && less.mark == more.fill);
+        }
+    }
+}
+
 static void trend_statistics(void)
 {
     feeding_data_t data;
@@ -566,6 +592,7 @@ static void trend_statistics(void)
     assert(feeding_append(&data, r));
     feeding_trend(&data, today, false, FEED_TYPE_POWDER, true, true, now, &t);
     assert(t.comparable && t.previous.total == 80 && t.actual.total == 180);
+    assert(t.counts_comparable && t.previous.count == 1 && t.previous_bars[12] == 1);
     assert(t.actual.measured == 2 && t.actual.increments[48] == 180 && t.bars[12] == 2);
     assert(t.usable_days == 7 && t.estimate == FEED_EST_READY && t.lower == 260 && t.upper == 260);
     feeding_trend(&data, today, true, FEED_TYPE_POWDER, true, true, now, &t);
@@ -591,7 +618,11 @@ static void trend_statistics(void)
     feeding_trend(&data, today, false, FEED_TYPE_NURSING, false, true, now, &t);
     assert(t.actual.total == 1 && !t.comparable && t.estimate == FEED_EST_SPARSE);
     feeding_trend(&data, today, false, FEED_TYPE_COUNT, false, false, now, &t);
-    assert(!t.comparable && t.estimate == FEED_EST_HISTORY);
+    assert(!t.comparable && !t.counts_comparable && t.estimate == FEED_EST_HISTORY);
+    r.stamp = now - MOVEMENT_DAY;
+    assert(feeding_append(&data, r));
+    feeding_trend(&data, today, false, FEED_TYPE_NURSING, true, true, now, &t);
+    assert(t.counts_comparable && !t.comparable && t.previous_bars[12] == 1 && t.bars[11] == 1);
 
     feeding_defaults(&data);
     r.type = FEED_TYPE_POWDER;
@@ -628,6 +659,7 @@ int main(void)
     automatic_age_and_interval();
     record_defaults();
     recent_statistics();
+    hourly_count_bars();
     trend_statistics();
     puts("Feeding model tests passed");
 }

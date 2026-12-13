@@ -2083,7 +2083,17 @@ static void trend_filter_navigation(void)
     assert(s_page == PAGE_HOURS && view.trend->actual.total == 630);
     press(BSP_BTN_UP, false, at);
     render();
-    assert(view.trend->actual.total == 7 && !s_trend_volume);
+    assert(s_filter == FEED_TYPE_EXPRESSED && !view.filter_focus && !view.trend->actual.count);
+    press(BSP_BTN_UP, false, at);
+    render();
+    assert(s_filter == FEED_TYPE_NURSING && !view.trend->volume && s_trend_volume);
+    assert(view.trend->actual.total == 1 && view.trend->comparable && view.trend->previous.total == 1);
+    assert(view.trend->bars[17] == 1 && view.trend->previous_bars[17] == 1);
+    press(BSP_BTN_DOWN, false, at);
+    press(BSP_BTN_DOWN, false, at);
+    render();
+    assert(s_filter == FEED_TYPE_POWDER && !view.filter_focus && view.trend->volume);
+    assert(view.trend->actual.total == 630 && !view.trend->counts_comparable);
     press(BSP_BTN_OK, false, at);
     render();
     assert(view.page_count == 2 && view.row_count == 6);
@@ -2116,7 +2126,18 @@ static void trend_filter_navigation(void)
     press(BSP_BTN_OK, true, at);
     assert(s_page == PAGE_HOME && s_filter == FEED_TYPE_COUNT && s_trend_volume);
     press(BSP_BTN_DOWN, true, at);
+    press(BSP_BTN_UP, false, at);
+    assert(s_page == PAGE_TODAY && s_filter == FEED_TYPE_UNKNOWN && !s_filter_focus);
     press(BSP_BTN_DOWN, false, at);
+    render();
+    assert(s_filter == FEED_TYPE_COUNT && view.trend->volume && view.trend->actual.count == 8);
+    assert(view.trend->counts_comparable && !view.trend->comparable && view.trend->previous_bars[17] == 1);
+    press(BSP_BTN_DOWN, false, at);
+    press(BSP_BTN_OK, false, at);
+    render();
+    assert(s_page == PAGE_HISTORY && s_filter == FEED_TYPE_NURSING && view.row_count == 1);
+    press(BSP_BTN_UP, false, at);
+    press(BSP_BTN_UP, false, at);
     press(BSP_BTN_UP, false, at);
     press(BSP_BTN_OK, false, at);
     assert(s_page == PAGE_TREND_OPTIONS);
@@ -2126,12 +2147,38 @@ static void trend_filter_navigation(void)
     render();
     assert(s_page == PAGE_STATS && view.row_count == 7);
     press(BSP_BTN_OK, true, at);
+    press(BSP_BTN_UP, false, at);
+    press(BSP_BTN_OK, false, at);
+    assert(s_page == PAGE_HISTORY && s_filter == FEED_TYPE_NURSING && !s_trend_volume);
     press(BSP_BTN_OK, true, at);
     assert(s_page == PAGE_TODAY);
     press(BSP_BTN_UP, true, at);
     assert(s_page == PAGE_HOURS && s_hours_day == today_day() - 1);
+    render();
+    assert(s_filter == FEED_TYPE_NURSING && view.trend->actual.count == 1);
+    press(BSP_BTN_DOWN, true, at);
+    press(BSP_BTN_UP, false, at);
+    render();
+    assert(s_page == PAGE_TODAY && !view.trend->volume && view.trend->actual.total == 8);
+    assert(view.trend->comparable && view.trend->previous.total == 1);
     press(BSP_BTN_OK, true, at);
     assert(s_page == PAGE_HOME);
+
+    r = (feeding_record_t){.stamp = now, .type = FEED_TYPE_EXPRESSED, .ml = 80,
+                           .flags = FEED_RECORD_TYPE_CONFIRMED};
+    assert(feeding_append(&s_data, r));
+    press(BSP_BTN_DOWN, true, at);
+    for (unsigned i = 1; i <= FILTER_OPTIONS; ++i) {
+        press(BSP_BTN_DOWN, false, at);
+        render();
+        assert(s_filter == filters[i % FILTER_OPTIONS] && !view.filter_focus);
+        if (s_filter == FEED_TYPE_EXPRESSED) {
+            assert(!view.trend->volume && view.trend->actual.total == 1 && view.trend->actual.pending_ml == 80);
+        } else if (s_filter == FEED_TYPE_POWDER) {
+            assert(view.trend->volume && view.trend->actual.total == 540);
+        }
+    }
+    press(BSP_BTN_OK, true, at);
 }
 
 static void review_during_duplicate_protection(void)

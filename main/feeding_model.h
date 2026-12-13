@@ -226,10 +226,10 @@ typedef enum {
 
 typedef struct {
     feeding_series_t actual, previous;
-    unsigned bars[24], bins, samples, elapsed, duration;
+    unsigned bars[24], previous_bars[24], bins, samples, elapsed, duration;
     unsigned lower, upper, usable_days, volume_days, daily_ml;
     feeding_estimate_t estimate;
-    bool volume, current, comparable;
+    bool volume, current, comparable, counts_comparable;
 } feeding_trend_t;
 
 void feeding_trend(const feeding_data_t *data, int end_day, bool week, unsigned type, bool volume,
